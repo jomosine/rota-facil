@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-br-green: #009c3b;
+  --color-br-green-dark: #007a2e;
+  --color-br-yellow: #ffdf00;
+  --color-br-yellow-dark: #cca800;
+  --color-br-blue: #002776;
+  --color-br-blue-light: #0041b8;
+  --color-br-navy: #07142b;
+  --color-br-navy-card: #0c1d3d;
+  --color-br-navy-border: #1b325c;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+.leaflet-container {
+  font-family: inherit;
+  z-index: 1;
+}
+
+.dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+}
+
+.dark .leaflet-popup-content-wrapper,
+.dark .leaflet-popup-tip {
+  background-color: #0c1d3d;
+  color: #f1f5f9;
+  border: 1px solid #1b325c;
+}
+
+.dark .leaflet-popup-close-button {
+  color: #94a3b8;
+}
+
+.dark .leaflet-popup-close-button:hover {
+  color: #ffdf00;
+}
+
+.dark .leaflet-control-zoom a {
+  background-color: #0c1d3d;
+  color: #e2e8f0;
+  border-color: #1b325c;
+}
+
+.dark .leaflet-control-zoom a:hover {
+  background-color: #1b325c;
+}
+
+.dark .leaflet-control-attribution {
+  background-color: rgba(7, 20, 43, 0.85);
+  color: #94a3b8;
+}
+
+.dark .leaflet-control-attribution a {
+  color: #ffdf00;
+}
+
+.map-popup-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: #002776;
+}
+
+.dark .map-popup-title {
+  color: #ffdf00;
+}
+
+.map-popup-sub {
+  font-size: 12px;
+  color: #475569;
+  margin-top: 4px;
+}
+
+.dark .map-popup-sub {
+  color: #cbd5e1;
+}
+
+.map-popup-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: #334155;
+  margin-top: 2px;
+}
+
+.dark .map-popup-meta {
+  color: #94a3b8;
+}
+
+.map-popup-notes {
+  font-size: 11px;
+  color: #92400e;
+  background: #fef9c3;
+  padding: 3px 6px;
+  border-radius: 4px;
+  margin-top: 4px;
+}
+
+.dark .map-popup-notes {
+  color: #ffdf00;
+  background: rgba(204, 168, 0, 0.2);
+}
+
+.custom-pin-icon {
+  background: transparent;
+  border: none;
+}
+
+.custom-arrow-icon {
+  background: transparent;
+  border: none;
+  pointer-events: none;
+}
+
+.custom-pin-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(0, 39, 118, 0.35);
+  transition: transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
+}
+
+.custom-pin-highlighted .custom-pin-badge {
+  transform: scale(1.28);
+  box-shadow: 0 0 0 4px rgba(255, 223, 0, 0.72), 0 6px 16px rgba(0, 20, 60, 0.45);
+}
+
+.custom-pin-dimmed .custom-pin-badge {
+  opacity: 0.35;
+  transform: scale(0.88);
+}
+
+.custom-depot-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background-color: #002776;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 14px;
+  border: 2.5px solid #ffdf00;
+  box-shadow: 0 4px 12px rgba(0, 39, 118, 0.45);
+}
+
+.custom-available-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: #64748b;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 39, 118, 0.28);
+  opacity: 0.85;
+}

@@ -1,0 +1,43 @@
+import express from 'express';
+import cors from 'cors';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createDatabase } from './db.js';
+import { createAddressesRouter } from './routes/addresses.js';
+import { createDriversRouter } from './routes/drivers.js';
+import { createRoutesApiRouter } from './routes/routesApi.js';
+import { createUtilsRouter } from './routes/utils.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export function createApp(db, options = {}) {
+  const app = express();
+  app.use(cors());
+  app.use(express.json({ limit: '5mb' }));
+
+  app.use('/api', createUtilsRouter(db));
+  app.use('/api/addresses', createAddressesRouter(db));
+  app.use('/api/drivers', createDriversRouter(db));
+  app.use('/api/routes', createRoutesApiRouter(db, options));
+
+  const distDir = path.resolve(__dirname, '..', 'client', 'dist');
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api\/).*/, (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  return app;
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const port = Number(process.env.PORT) || 3001;
+  const db = createDatabase();
+  const app = createApp(db);
+  app.listen(port, () => {
+    console.log(`Servidor RotaFácil rodando em http://localhost:${port}`);
+  });
+}
