@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import { Play, Square } from 'lucide-react';
 
 export interface MapStopMarker {
   id: number | string;
@@ -13,6 +14,7 @@ export interface MapStopMarker {
   color: string;
   statusLabel?: string;
   dimmed?: boolean;
+  pulsing?: boolean;
 }
 
 export interface MapDepotMarker {
@@ -155,6 +157,13 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
+}
+
 export function RouteMap({
   depot,
   stops,
@@ -175,13 +184,49 @@ export function RouteMap({
     new Map()
   );
   const lastBoundsKeyRef = useRef<string>('');
+  const lastRouteAnimKeyRef = useRef<string>('');
   const onStopHoverRef = useRef(onStopHover);
   const onStopClickRef = useRef(onStopClick);
   const onToggleAvailablePinRef = useRef(onToggleAvailablePin);
 
+  const [simulating, setSimulating] = useState(false);
+  const [simProgressPct, setSimProgressPct] = useState(0);
+  const simMarkerRef = useRef<L.Marker | null>(null);
+  const simRafRef = useRef<number | null>(null);
+
   onStopHoverRef.current = onStopHover;
   onStopClickRef.current = onStopClick;
   onToggleAvailablePinRef.current = onToggleAvailablePin;
+
+  const activeSimPoints = useMemo<[number, number][]>(() => {
+    const activeLines = polylines.filter((p) => !p.dimmed && p.points.length >= 2);
+    const merged: [number, number][] = [];
+    for (const line of activeLines) {
+      for (const pt of line.points) {
+        const last = merged[merged.length - 1];
+        if (!last || last[0] !== pt[0] || last[1] !== pt[1]) {
+          merged.push(pt);
+        }
+      }
+    }
+    return merged;
+  }, [polylines]);
+
+  const activeStops = useMemo(() => stops.filter((s) => !s.dimmed), [stops]);
+
+  function stopSimulation() {
+    if (simRafRef.current !== null) {
+      cancelAnimationFrame(simRafRef.current);
+      simRafRef.current = null;
+    }
+    if (simMarkerRef.current) {
+      simMarkerRef.current.remove();
+      simMarkerRef.current = null;
+    }
+    setSimulating(false);
+    setSimProgressPct(0);
+    onStopHoverRef.current?.(null);
+  }
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -207,6 +252,14 @@ export function RouteMap({
     resizeObserver.observe(containerRef.current);
 
     return () => {
+      if (simRafRef.current !== null) {
+        cancelAnimationFrame(simRafRef.current);
+        simRafRef.current = null;
+      }
+      if (simMarkerRef.current) {
+        simMarkerRef.current.remove();
+        simMarkerRef.current = null;
+      }
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
@@ -220,9 +273,22 @@ export function RouteMap({
     const group = layerGroupRef.current;
     if (!map || !group) return;
 
+    // Se a rota ativa mudar durante simulação, encerra a simulação anterior
+    stopSimulation();
+
     group.clearLayers();
     markersByIdRef.current.clear();
     const boundsPoints: [number, number][] = [];
+    const reducedMotion = prefersReducedMotion();
+
+    const routeAnimKey = [
+      ...polylines
+        .filter((p) => !p.dimmed)
+        .map((p) => `${p.points.length}:${p.points[0]?.[0] ?? 0}:${p.points[p.points.length - 1]?.[0] ?? 0}`),
+      ...stops.filter((s) => !s.dimmed).map((s) => `${s.id}:${s.order}`),
+    ].join('|');
+    const isNewRouteAnim = Boolean(routeAnimKey) && routeAnimKey !== lastRouteAnimKeyRef.current;
+    lastRouteAnimKeyRef.current = routeAnimKey;
 
     const excludeArrowPoints: Array<{ lat: number; lng: number }> = [
       ...(depot ? [{ lat: depot.lat, lng: depot.lng }] : []),
@@ -235,15 +301,50 @@ export function RouteMap({
       ...polylines.filter((p) => !p.dimmed),
     ];
 
+    const cleanupTimers: number[] = [];
+
     for (const poly of orderedPolylines) {
       if (poly.points.length >= 2) {
         const lineColor = poly.color || '#009c3b';
-        L.polyline(poly.points, {
+        const lineLayer = L.polyline(poly.points, {
           color: lineColor,
           weight: poly.dashed ? (poly.dimmed ? 2.5 : 4) : poly.dimmed ? 3 : 5.5,
           opacity: poly.dashed ? (poly.dimmed ? 0.2 : 0.72) : poly.dimmed ? 0.25 : 0.92,
           dashArray: poly.dashed ? '8, 8' : undefined,
         }).addTo(group);
+
+        // Traçado animado nas ruas quando entra uma nova rota sólida ativa
+        if (isNewRouteAnim && !poly.dimmed && !poly.dashed && !reducedMotion) {
+          const pathEl = lineLayer.getElement() as SVGPathElement | undefined;
+          if (pathEl && typeof pathEl.getTotalLength === 'function') {
+            const totalLength = pathEl.getTotalLength();
+            if (totalLength > 0) {
+              pathEl.style.strokeDasharray = `${totalLength}`;
+              pathEl.style.strokeDashoffset = `${totalLength}`;
+              pathEl.getBoundingClientRect();
+              pathEl.style.transition = 'stroke-dashoffset 750ms cubic-bezier(0.22, 1, 0.36, 1)';
+              pathEl.style.strokeDashoffset = '0';
+              const timerId = window.setTimeout(() => {
+                pathEl.style.transition = '';
+                pathEl.style.strokeDasharray = '';
+                pathEl.style.strokeDashoffset = '';
+              }, 800);
+              cleanupTimers.push(timerId);
+            }
+          }
+        }
+
+        // Fluxo contínuo sobre a rota ativa
+        if (!poly.dimmed && !poly.dashed && !reducedMotion) {
+          L.polyline(poly.points, {
+            color: '#ffffff',
+            weight: 2.2,
+            opacity: 0.55,
+            dashArray: '6, 16',
+            interactive: false,
+            className: 'route-flow-overlay',
+          }).addTo(group);
+        }
 
         if (poly.showArrows !== false && !poly.dimmed) {
           const fractions = poly.dashed ? [0.35, 0.65] : [0.16, 0.32, 0.48, 0.64, 0.8];
@@ -309,9 +410,20 @@ export function RouteMap({
 
     for (const stop of orderedStops) {
       const baseZ = (stop.dimmed ? 200 : 500) + stop.order;
+      const pinColor = escapeHtml(stop.color || '#009c3b');
+      const popStyle =
+        isNewRouteAnim && !stop.dimmed && !reducedMotion
+          ? `animation-delay:${Math.min(stop.order * 45, 500)}ms;`
+          : '';
+      const popClass = isNewRouteAnim && !stop.dimmed && !reducedMotion ? ' custom-pin-pop' : '';
+      const pulseHtml =
+        stop.pulsing && !reducedMotion
+          ? `<span class="custom-pin-pulse-ring" style="background-color:${pinColor}"></span>`
+          : '';
+
       const icon = L.divIcon({
         className: `custom-pin-icon${stop.dimmed ? ' custom-pin-dimmed' : ''}`,
-        html: `<div class="custom-pin-badge" style="background-color:${escapeHtml(stop.color || '#009c3b')}">${stop.order}</div>`,
+        html: `<div class="custom-pin-wrapper${popClass}" style="${popStyle}">${pulseHtml}<div class="custom-pin-badge" style="background-color:${pinColor}">${stop.order}</div></div>`,
         iconSize: [30, 30],
         iconAnchor: [15, 15],
       });
@@ -350,13 +462,27 @@ export function RouteMap({
     ].join('|');
 
     if (boundsKey !== lastBoundsKeyRef.current) {
+      const hadPreviousBounds = Boolean(lastBoundsKeyRef.current);
       lastBoundsKeyRef.current = boundsKey;
       if (boundsPoints.length === 1) {
-        map.setView(boundsPoints[0], 14);
+        if (hadPreviousBounds && !reducedMotion) {
+          map.flyTo(boundsPoints[0], 14, { duration: 0.85 });
+        } else {
+          map.setView(boundsPoints[0], 14);
+        }
       } else if (boundsPoints.length > 1) {
-        map.fitBounds(L.latLngBounds(boundsPoints), { padding: [44, 44], maxZoom: 15 });
+        const bounds = L.latLngBounds(boundsPoints);
+        if (hadPreviousBounds && !reducedMotion) {
+          map.flyToBounds(bounds, { padding: [44, 44], maxZoom: 15, duration: 0.85 });
+        } else {
+          map.fitBounds(bounds, { padding: [44, 44], maxZoom: 15 });
+        }
       }
     }
+
+    return () => {
+      cleanupTimers.forEach((id) => clearTimeout(id));
+    };
   }, [depot, stops, polylines, availablePins]);
 
   useEffect(() => {
@@ -374,13 +500,135 @@ export function RouteMap({
     if (!focusStopRequest || !mapRef.current) return;
     const entry = markersByIdRef.current.get(focusStopRequest.id);
     if (!entry) return;
-    mapRef.current.panTo(entry.marker.getLatLng(), { animate: true });
+    if (prefersReducedMotion()) {
+      mapRef.current.panTo(entry.marker.getLatLng(), { animate: false });
+    } else {
+      mapRef.current.flyTo(
+        entry.marker.getLatLng(),
+        Math.max(mapRef.current.getZoom(), 14),
+        { duration: 0.65 }
+      );
+    }
     entry.marker.openPopup();
   }, [focusStopRequest]);
+
+  function startSimulation() {
+    const map = mapRef.current;
+    if (!map || activeSimPoints.length < 2) return;
+
+    stopSimulation();
+
+    const cumLengths: number[] = [0];
+    for (let i = 1; i < activeSimPoints.length; i++) {
+      const dLat = activeSimPoints[i][0] - activeSimPoints[i - 1][0];
+      const dLng = activeSimPoints[i][1] - activeSimPoints[i - 1][1];
+      cumLengths.push(cumLengths[i - 1] + Math.hypot(dLat, dLng));
+    }
+    const totalLength = cumLengths[cumLengths.length - 1];
+    if (totalLength <= 1e-9) return;
+
+    const vehicleIcon = L.divIcon({
+      className: 'custom-pin-icon',
+      html: `<div class="custom-sim-vehicle-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg></div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
+    });
+
+    const marker = L.marker(activeSimPoints[0], {
+      icon: vehicleIcon,
+      interactive: false,
+      zIndexOffset: 1400,
+    }).addTo(map);
+    simMarkerRef.current = marker;
+    setSimulating(true);
+    setSimProgressPct(0);
+
+    const durationMs = Math.min(10000, Math.max(4500, activeSimPoints.length * 16));
+    const startTime = performance.now();
+    let lastHighlighted: number | string | null = null;
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      const targetLen = totalLength * progress;
+
+      let segIdx = 0;
+      while (segIdx < cumLengths.length - 2 && cumLengths[segIdx + 1] < targetLen) {
+        segIdx++;
+      }
+
+      const segStart = cumLengths[segIdx];
+      const segEnd = cumLengths[segIdx + 1];
+      const segSpan = segEnd - segStart;
+      const t = segSpan > 1e-9 ? (targetLen - segStart) / segSpan : 0;
+
+      const p1 = activeSimPoints[segIdx];
+      const p2 = activeSimPoints[segIdx + 1];
+      const lat = p1[0] + (p2[0] - p1[0]) * t;
+      const lng = p1[1] + (p2[1] - p1[1]) * t;
+
+      marker.setLatLng([lat, lng]);
+      setSimProgressPct(Math.round(progress * 100));
+
+      let nearStopId: number | string | null = null;
+      let bestDistSq = 0.0014 * 0.0014;
+      for (const s of activeStops) {
+        const dLat = s.lat - lat;
+        const dLng = s.lng - lng;
+        const distSq = dLat * dLat + dLng * dLng;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          nearStopId = s.id;
+        }
+      }
+
+      if (nearStopId !== lastHighlighted) {
+        lastHighlighted = nearStopId;
+        onStopHoverRef.current?.(nearStopId);
+      }
+
+      if (progress < 1) {
+        simRafRef.current = requestAnimationFrame(tick);
+      } else {
+        window.setTimeout(() => {
+          stopSimulation();
+        }, 650);
+      }
+    };
+
+    simRafRef.current = requestAnimationFrame(tick);
+  }
 
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className={className} />
+
+      {activeSimPoints.length >= 2 && (
+        <div className="absolute top-4 right-4 z-[400]">
+          <button
+            type="button"
+            onClick={simulating ? stopSimulation : startSimulation}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold shadow-lg transition-all active:scale-[0.97] cursor-pointer ${
+              simulating
+                ? 'bg-br-blue text-white border border-br-yellow'
+                : 'bg-br-green hover:bg-br-green-dark text-white border border-white/20'
+            }`}
+          >
+            {simulating ? (
+              <>
+                <Square className="h-3.5 w-3.5 fill-current text-br-yellow" />
+                Parar Simulação ({simProgressPct}%)
+              </>
+            ) : (
+              <>
+                <Play className="h-3.5 w-3.5 fill-current text-br-yellow" />
+                Simular Trajeto
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
       {legend.length > 0 && (
         <div className="pointer-events-none absolute bottom-4 left-4 z-[400] max-w-[300px] rounded-xl border border-slate-200 dark:border-br-navy-border bg-white/95 dark:bg-br-navy-card/95 px-3 py-2 shadow-lg backdrop-blur-xs">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

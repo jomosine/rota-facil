@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Pencil, Plus, Trash2, Truck, X } from 'lucide-react';
 import { api } from '../api';
+import { DriversGridSkeleton } from '../components/Skeleton';
+import { useToast } from '../components/Toast';
 import type { Driver } from '../types';
 
 const DRIVER_COLORS = [
@@ -17,6 +19,7 @@ const DRIVER_COLORS = [
 const VEHICLE_TYPES = ['Moto', 'Carro', 'Utilitário', 'Van', 'Caminhão'];
 
 export function DriversPage() {
+  const toast = useToast();
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
@@ -88,8 +91,10 @@ export function DriversPage() {
       };
       if (editing) {
         await api.updateDriver(editing.id, payload);
+        toast.success('Motorista atualizado com sucesso!');
       } else {
         await api.createDriver(payload);
+        toast.success('Motorista cadastrado com sucesso!');
       }
       setModalOpen(false);
       await loadDrivers();
@@ -103,6 +108,7 @@ export function DriversPage() {
   async function handleDelete(d: Driver) {
     if (!window.confirm(`Remover o motorista "${d.name}"?`)) return;
     await api.deleteDriver(d.id);
+    toast.info(`Motorista "${d.name}" removido.`);
     await loadDrivers();
   }
 
@@ -127,9 +133,7 @@ export function DriversPage() {
       </div>
 
       {loading ? (
-        <div className="flex h-48 items-center justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-br-green" />
-        </div>
+        <DriversGridSkeleton />
       ) : drivers.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy-card p-10 text-center text-sm text-slate-500 dark:text-slate-400">
           Nenhum motorista cadastrado ainda.
@@ -189,8 +193,8 @@ export function DriversPage() {
       )}
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-br-navy-card shadow-2xl border border-slate-200 dark:border-br-navy-border">
+        <div className="animate-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="animate-modal-enter w-full max-w-md rounded-2xl bg-white dark:bg-br-navy-card shadow-2xl border border-slate-200 dark:border-br-navy-border">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-br-navy-border px-6 py-4">
               <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 {editing ? 'Editar Motorista' : 'Novo Motorista'}

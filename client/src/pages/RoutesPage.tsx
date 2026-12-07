@@ -18,6 +18,8 @@ import {
   type MapPolyline,
   type MapStopMarker,
 } from '../components/RouteMap';
+import { RoutesListSkeleton } from '../components/Skeleton';
+import { useToast } from '../components/Toast';
 import type { RouteStatus, SavedRouteDetail, SavedRouteSummary, StopStatus } from '../types';
 import {
   formatDatePtBr,
@@ -41,6 +43,7 @@ const STOP_STATUS_ACTIVE_CLASSES: Record<StopStatus, string> = {
 };
 
 export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps) {
+  const toast = useToast();
   const [routes, setRoutes] = useState<SavedRouteSummary[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [loadingList, setLoadingList] = useState(true);
@@ -119,6 +122,13 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
       );
       if (status === 'falha') {
         setExpandedNoteStopIds((prev) => ({ ...prev, [stopId]: true }));
+        toast.info('Entrega marcada como falha. Registre o motivo se necessário.');
+      } else if (status === 'entregue') {
+        if (res.routeStatus === 'concluida') {
+          toast.success('Rota concluída! Todas as entregas foram finalizadas.');
+        } else {
+          toast.success('Entrega marcada como concluída.');
+        }
       }
       void loadRoutes();
     } finally {
@@ -137,12 +147,14 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
           }
         : null
     );
+    toast.success('Observação salva.');
   }
 
   async function handleRouteStatusChange(nextStatus: RouteStatus) {
     if (!detail) return;
     await api.updateRoute(detail.id, { status: nextStatus });
     setDetail((prev) => (prev ? { ...prev, status: nextStatus } : null));
+    toast.info('Status da rota atualizado.');
     void loadRoutes();
   }
 
@@ -152,6 +164,7 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
     if (selectedRouteId === id) {
       onSelectRouteId(null);
     }
+    toast.info('Rota excluída.');
     await loadRoutes();
   }
 
@@ -179,6 +192,7 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
     });
     void navigator.clipboard.writeText(text);
     setCopied(true);
+    toast.success('Roteiro copiado para enviar no WhatsApp!');
     setTimeout(() => setCopied(false), 2200);
   }
 
@@ -209,6 +223,7 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
       lng: s.lng,
       color: STOP_STATUS_INFO[s.status].mapColor,
       statusLabel: STOP_STATUS_INFO[s.status].label,
+      pulsing: s.status === 'em_rota',
     }));
 
     const routeLineColor = detail.driver_color || '#009c3b';
@@ -246,7 +261,7 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
     const pendingCount = detail.stops.filter((s) => s.status === 'pendente').length;
 
     return (
-      <div className="flex h-[calc(100vh-3.5rem)] lg:h-screen flex-col lg:flex-row overflow-hidden">
+      <div className="flex h-full flex-col lg:flex-row overflow-hidden">
         <div className="w-full lg:w-[500px] shrink-0 flex flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy-card overflow-hidden">
           {/* Cabeçalho e Progresso Fixos no Topo */}
           <div className="shrink-0 border-b border-slate-200 dark:border-br-navy-border p-5 space-y-4">
@@ -507,7 +522,7 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
                             }
                           }}
                           placeholder="Registrar observação da entrega (ex: Recebido por João)..."
-                          className="w-full rounded-lg border border-slate-200 dark:border-br-navy-border bg-slate-50 dark:bg-br-navy px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-br-green focus:bg-white dark:focus:bg-br-navy-card focus:outline-none"
+                          className="animate-page-enter w-full rounded-lg border border-slate-200 dark:border-br-navy-border bg-slate-50 dark:bg-br-navy px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-br-green focus:bg-white dark:focus:bg-br-navy-card focus:outline-none"
                         />
                       ) : (
                         <button
@@ -628,9 +643,7 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
       </div>
 
       {loadingList ? (
-        <div className="flex h-48 items-center justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-br-green" />
-        </div>
+        <RoutesListSkeleton />
       ) : filteredRoutes.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy-card p-10 text-center text-sm text-slate-500 dark:text-slate-400">
           Nenhuma rota encontrada.
