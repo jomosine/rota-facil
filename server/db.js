@@ -86,6 +86,20 @@ export function createDatabase(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) 
       delivery_notes TEXT DEFAULT ''
     );
 
+    CREATE TABLE IF NOT EXISTS geo_cache (
+      cache_key TEXT PRIMARY KEY,
+      cep TEXT DEFAULT '',
+      address TEXT DEFAULT '',
+      number TEXT DEFAULT '',
+      neighborhood TEXT DEFAULT '',
+      city TEXT DEFAULT '',
+      uf TEXT DEFAULT '',
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      precision_type TEXT NOT NULL DEFAULT 'exact',
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_addresses_active ON addresses(active);
     CREATE INDEX IF NOT EXISTS idx_routes_status ON routes(status);
     CREATE INDEX IF NOT EXISTS idx_route_stops_route ON route_stops(route_id, stop_order);

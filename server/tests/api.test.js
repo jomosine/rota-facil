@@ -8,6 +8,12 @@ import {
   clusterStopsForDrivers,
   solveTspOrder,
 } from '../services/routing.js';
+import { buildCacheKey, NominatimQueue } from '../services/geoQueueAndCache.js';
+import {
+  buildHaversineMatrix as buildOsrmHaversineMatrix,
+  getOsrmMatrix,
+  getOsrmRouteGeometry,
+} from '../services/osrmService.js';
 import { getCsvTemplate, parseSpreadsheetBuffer } from '../services/importer.js';
 
 describe('Algoritmos de Roteirização', () => {
@@ -216,5 +222,76 @@ describe('API HTTP e SQLite', () => {
     const finalDetail = await apiJson(`/api/routes/${routeId}`);
     assert.equal(finalDetail.body.status, 'concluida');
     assert.ok(finalDetail.body.stops.every((s) => s.status === 'entregue' && s.delivered_at));
+  });
+});
+
+describe('GeoCache, NominatimQueue e OSRM Service', () => {
+  it('buildCacheKey normaliza acentos, pontuação e CEP de forma consistente', () => {
+    const k1 = buildCacheKey({
+      cep: '01310-100',
+      address: 'Avenida Paulista',
+      number: '1000',
+      neighborhood: 'Bela Vista',
+      city: 'São Paulo',
+      uf: 'SP',
+    });
+    const k2 = buildCacheKey({
+      cep: '01310100',
+      street: 'avenida  paulista',
+      number: '1000',
+      neighborhood: 'bela vista',
+      city: 'Sao Paulo',
+      state: 'sp',
+    });
+    assert.equal(k1, k2);
+  });
+
+  it('NominatimQueue reutiliza cache persistente em geo_cache para exact e manual', async () => {
+    const db = createDatabase(':memory:');
+    const queue = new NominatimQueue(db, 10);
+    const stop = {
+      cep: '01310-100',
+      street: 'Avenida Paulista',
+      number: '1374',
+      neighborhood: 'Bela Vista',
+      city: 'São Paulo',
+      state: 'SP',
+    };
+    const key = buildCacheKey(stop);
+
+    queue.saveToCache(key, stop, { lat: -23.56241, lng: -46.65445, precision_type: 'manual' });
+    const resolved = await queue.resolveStop(stop);
+
+    assert.equal(resolved.fromCache, true);
+    assert.equal(resolved.status_geo, 'geocoded');
+    assert.equal(resolved.precision_type, 'manual');
+    assert.equal(resolved.lat, -23.56241);
+    assert.equal(resolved.lng, -46.65445);
+
+    db.close();
+  });
+
+  it('osrmService aplica fallback Haversine acima de 80 pontos e no modo offline', async () => {
+    const bigPoints = Array.from({ length: 82 }, (_, idx) => ({
+      lat: -23.55 + idx * 0.001,
+      lng: -46.63 + idx * 0.001,
+    }));
+    const matrix82 = await getOsrmMatrix(bigPoints);
+    assert.equal(matrix82.source, 'haversine-fallback');
+    assert.equal(matrix82.durationsSec.length, 82);
+
+    const smallMatrix = buildOsrmHaversineMatrix(bigPoints.slice(0, 3));
+    assert.equal(smallMatrix.source, 'haversine-fallback');
+    assert.ok(smallMatrix.distancesKm[0][1] > 0);
+
+    const routeGeo = await getOsrmRouteGeometry(
+      { lat: -23.55, lng: -46.63 },
+      [{ lat: -23.56, lng: -46.65 }],
+      { returnToDepot: true, useExternalOsrm: false }
+    );
+    assert.equal(routeGeo.source, 'haversine-fallback');
+    assert.equal(routeGeo.coordinates.length, 3);
+    assert.equal(routeGeo.legs.length, 2);
+    assert.ok(routeGeo.distanceKm > 0);
   });
 });

@@ -334,6 +334,61 @@ html.dark {
   background-size: 200% 100%;
 }
 
+@keyframes kpiSheen {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+.kpi-card-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translateX(-120%);
+  background: linear-gradient(
+    115deg,
+    transparent 25%,
+    rgba(255, 255, 255, 0.55) 48%,
+    rgba(255, 255, 255, 0.15) 55%,
+    transparent 75%
+  );
+}
+
+.dark .kpi-card-sheen {
+  background: linear-gradient(
+    115deg,
+    transparent 25%,
+    rgba(255, 255, 255, 0.11) 48%,
+    rgba(255, 223, 0, 0.07) 55%,
+    transparent 75%
+  );
+}
+
+.group:hover .kpi-card-sheen {
+  animation: kpiSheen 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.btn-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translateX(-120%);
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.35) 48%,
+    rgba(255, 255, 255, 0.12) 56%,
+    transparent 75%
+  );
+}
+
+.group:hover .btn-sheen {
+  animation: kpiSheen 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

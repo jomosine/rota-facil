@@ -1,3 +1,9 @@
+import {
+  buildHaversineMatrix as buildOsrmHaversineMatrix,
+  getOsrmMatrix,
+  getOsrmRouteGeometry,
+} from './osrmService.js';
+
 const EARTH_RADIUS_M = 6371000;
 
 export function haversineMeters(a, b) {
@@ -14,22 +20,11 @@ export function haversineMeters(a, b) {
 }
 
 export function buildHaversineMatrix(points) {
-  const n = points.length;
-  const durations = Array.from({ length: n }, () => new Array(n).fill(0));
-  const distances = Array.from({ length: n }, () => new Array(n).fill(0));
-  const avgSpeedMps = 30000 / 3600; // ~30 km/h urbano
-
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const dist = haversineMeters(points[i], points[j]) * 1.3;
-      const dur = dist / avgSpeedMps;
-      distances[i][j] = dist;
-      distances[j][i] = dist;
-      durations[i][j] = dur;
-      durations[j][i] = dur;
-    }
-  }
-  return { durations, distances };
+  const { durationsSec, distancesKm } = buildOsrmHaversineMatrix(points);
+  return {
+    durations: durationsSec,
+    distances: distancesKm.map((row) => row.map((km) => km * 1000)),
+  };
 }
 
 function tourCost(order, matrix, returnToDepot) {
@@ -164,80 +159,6 @@ export function clusterStopsForDrivers(depot, stops, drivers) {
     .map((item) => ({ driver: item.driver, stops: item.stops }));
 }
 
-async function fetchOsrmTable(points) {
-  const coords = points.map((p) => `${p.lng},${p.lat}`).join(';');
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  try {
-    const url = `https://router.project-osrm.org/table/v1/driving/${coords}?annotations=duration,distance`;
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.code !== 'Ok' || !Array.isArray(data.durations)) return null;
-    return {
-      durations: data.durations,
-      distances: data.distances || null,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-async function fetchOsrmRoute(orderedPoints) {
-  const coords = orderedPoints.map((p) => `${p.lng},${p.lat}`).join(';');
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.code !== 'Ok' || !Array.isArray(data.routes) || data.routes.length === 0) return null;
-    const route = data.routes[0];
-    const polyline = (route.geometry?.coordinates || []).map(([lng, lat]) => [lat, lng]);
-    const legs = (route.legs || []).map((leg) => ({
-      distanceM: Math.round(leg.distance || 0),
-      durationS: Math.round(leg.duration || 0),
-    }));
-    return {
-      totalDistanceM: Math.round(route.distance || 0),
-      totalDurationS: Math.round(route.duration || 0),
-      polyline,
-      legs,
-      fallback: false,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function buildFallbackRoute(orderedPoints) {
-  const avgSpeedMps = 30000 / 3600;
-  const legs = [];
-  let totalDistanceM = 0;
-  let totalDurationS = 0;
-
-  for (let i = 0; i < orderedPoints.length - 1; i++) {
-    const dist = Math.round(haversineMeters(orderedPoints[i], orderedPoints[i + 1]) * 1.3);
-    const dur = Math.round(dist / avgSpeedMps);
-    legs.push({ distanceM: dist, durationS: dur });
-    totalDistanceM += dist;
-    totalDurationS += dur;
-  }
-
-  return {
-    totalDistanceM,
-    totalDurationS,
-    polyline: orderedPoints.map((p) => [p.lat, p.lng]),
-    legs,
-    fallback: true,
-  };
-}
-
 export async function calculateSingleRoute({
   depot,
   stops,
@@ -255,6 +176,7 @@ export async function calculateSingleRoute({
       polyline: [],
       totalDistanceM: 0,
       totalDurationS: 0,
+      source: 'osrm',
       fallback: false,
     };
   }
@@ -264,33 +186,26 @@ export async function calculateSingleRoute({
 
   if (optimize && orderedStops.length >= 2) {
     const points = [depot, ...orderedStops];
-    let matrix = null;
+    const matrix = useExternalOsrm
+      ? await getOsrmMatrix(points)
+      : buildOsrmHaversineMatrix(points);
 
-    if (useExternalOsrm && points.length <= 80) {
-      matrix = await fetchOsrmTable(points);
-    }
-
-    if (!matrix) {
-      matrix = buildHaversineMatrix(points);
+    if (matrix.source !== 'osrm') {
       usedFallback = true;
     }
 
-    const normalizedDurations = matrix.durations.map((row) =>
+    const normalizedDurations = matrix.durationsSec.map((row) =>
       row.map((val) => (typeof val === 'number' && Number.isFinite(val) ? val : 1e9))
     );
     const indices = solveTspOrder(normalizedDurations, returnToDepot);
     orderedStops = indices.map((idx) => points[idx]);
   }
 
-  const sequence = [depot, ...orderedStops, ...(returnToDepot ? [depot] : [])];
-  let osrmRoute = null;
-
-  if (useExternalOsrm && sequence.length >= 2) {
-    osrmRoute = await fetchOsrmRoute(sequence);
-  }
-
-  const routeMetrics = osrmRoute || buildFallbackRoute(sequence);
-  if (!osrmRoute) usedFallback = true;
+  const routeMetrics = await getOsrmRouteGeometry(depot, orderedStops, {
+    returnToDepot,
+    useExternalOsrm,
+  });
+  const routeFallback = routeMetrics.source !== 'osrm';
 
   const enrichedStops = orderedStops.map((stop, index) => ({
     ...stop,
@@ -304,11 +219,12 @@ export async function calculateSingleRoute({
     depot,
     returnToDepot,
     stops: enrichedStops,
-    polyline: routeMetrics.polyline,
+    polyline: routeMetrics.coordinates,
     totalDistanceM: routeMetrics.totalDistanceM,
     totalDurationS: routeMetrics.totalDurationS,
     returnLeg: returnToDepot ? routeMetrics.legs[orderedStops.length] || null : null,
-    fallback: routeMetrics.fallback || usedFallback,
+    source: routeMetrics.source,
+    fallback: routeFallback || usedFallback,
   };
 }
 

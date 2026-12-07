@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { geocodeAddress } from '../services/geocoder.js';
+import { buildCacheKey, NominatimQueue } from '../services/geoQueueAndCache.js';
 import { getCsvTemplate, parseSpreadsheetBuffer } from '../services/importer.js';
 
 const upload = multer({
@@ -14,7 +14,7 @@ function toNullableNumber(val) {
   return Number.isFinite(num) ? num : null;
 }
 
-export function createAddressesRouter(db) {
+export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
   const router = Router();
 
   router.get('/import-template', (_req, res) => {
@@ -133,8 +133,23 @@ export function createAddressesRouter(db) {
 
     if (lat !== null && lng !== null) {
       geocodeStatus = body.geocode_status === 'manual' ? 'manual' : 'ok';
+      if (geocodeStatus === 'manual') {
+        const stopForCache = {
+          cep: body.cep,
+          street,
+          number: body.number,
+          neighborhood: body.neighborhood,
+          city,
+          state,
+        };
+        geoQueue.saveToCache(buildCacheKey(stopForCache), stopForCache, {
+          lat,
+          lng,
+          precision_type: 'manual',
+        });
+      }
     } else if (body.autoGeocode !== false) {
-      const geo = await geocodeAddress({
+      const geo = await geoQueue.resolveStop({
         street,
         number: body.number,
         neighborhood: body.neighborhood,
@@ -142,7 +157,7 @@ export function createAddressesRouter(db) {
         state,
         cep: body.cep,
       });
-      if (geo) {
+      if (geo.lat !== null && geo.lng !== null) {
         lat = geo.lat;
         lng = geo.lng;
         geocodeStatus = 'ok';
@@ -206,11 +221,24 @@ export function createAddressesRouter(db) {
     if (lat !== null && lng !== null) {
       if (body.geocode_status === 'manual') {
         geocodeStatus = 'manual';
+        const stopForCache = {
+          cep: body.cep ?? existing.cep,
+          street,
+          number: body.number ?? existing.number,
+          neighborhood: body.neighborhood ?? existing.neighborhood,
+          city,
+          state,
+        };
+        geoQueue.saveToCache(buildCacheKey(stopForCache), stopForCache, {
+          lat,
+          lng,
+          precision_type: 'manual',
+        });
       } else if (geocodeStatus === 'pending' || geocodeStatus === 'failed') {
         geocodeStatus = 'ok';
       }
     } else if (body.autoGeocode === true) {
-      const geo = await geocodeAddress({
+      const geo = await geoQueue.resolveStop({
         street,
         number: body.number ?? existing.number,
         neighborhood: body.neighborhood ?? existing.neighborhood,
@@ -218,7 +246,7 @@ export function createAddressesRouter(db) {
         state,
         cep: body.cep ?? existing.cep,
       });
-      if (geo) {
+      if (geo.lat !== null && geo.lng !== null) {
         lat = geo.lat;
         lng = geo.lng;
         geocodeStatus = 'ok';
@@ -274,8 +302,8 @@ export function createAddressesRouter(db) {
       return res.status(404).json({ error: 'Endereço não encontrado.' });
     }
 
-    const geo = await geocodeAddress(existing);
-    if (!geo) {
+    const geo = await geoQueue.resolveStop(existing);
+    if (geo.lat === null || geo.lng === null) {
       db.prepare("UPDATE addresses SET geocode_status = 'failed', updated_at = datetime('now') WHERE id = ?").run(id);
       const updated = db.prepare('SELECT * FROM addresses WHERE id = ?').get(id);
       return res.status(404).json({ error: 'Coordenadas não encontradas.', address: updated });
@@ -286,7 +314,12 @@ export function createAddressesRouter(db) {
     ).run(geo.lat, geo.lng, id);
 
     const updated = db.prepare('SELECT * FROM addresses WHERE id = ?').get(id);
-    return res.json({ address: updated, precision: geo.precision });
+    return res.json({
+      address: updated,
+      precision: geo.precision_type,
+      status_geo: geo.status_geo,
+      fromCache: geo.fromCache,
+    });
   });
 
   return router;
