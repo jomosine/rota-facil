@@ -57,6 +57,7 @@ interface RouteMapProps {
   focusStopRequest?: { id: number | string; seq: number } | null;
   onStopHover?: (id: number | string | null) => void;
   onStopClick?: (id: number | string) => void;
+  onStopDragEnd?: (id: number | string, lat: number, lng: number) => void;
   legend?: MapLegendItem[];
   className?: string;
 }
@@ -174,6 +175,7 @@ export function RouteMap({
   focusStopRequest = null,
   onStopHover,
   onStopClick,
+  onStopDragEnd,
   legend = [],
   className = 'h-full w-full',
 }: RouteMapProps) {
@@ -187,6 +189,7 @@ export function RouteMap({
   const lastRouteAnimKeyRef = useRef<string>('');
   const onStopHoverRef = useRef(onStopHover);
   const onStopClickRef = useRef(onStopClick);
+  const onStopDragEndRef = useRef(onStopDragEnd);
   const onToggleAvailablePinRef = useRef(onToggleAvailablePin);
 
   const [simulating, setSimulating] = useState(false);
@@ -196,6 +199,7 @@ export function RouteMap({
 
   onStopHoverRef.current = onStopHover;
   onStopClickRef.current = onStopClick;
+  onStopDragEndRef.current = onStopDragEnd;
   onToggleAvailablePinRef.current = onToggleAvailablePin;
 
   const activeSimPoints = useMemo<[number, number][]>(() => {
@@ -427,7 +431,11 @@ export function RouteMap({
         iconSize: [30, 30],
         iconAnchor: [15, 15],
       });
-      const marker = L.marker([stop.lat, stop.lng], { icon, zIndexOffset: baseZ }).addTo(group);
+      const marker = L.marker([stop.lat, stop.lng], {
+        icon,
+        zIndexOffset: baseZ,
+        draggable: Boolean(onStopDragEndRef.current) && !stop.dimmed,
+      }).addTo(group);
 
       const wazeUrl = `https://waze.com/ul?ll=${stop.lat},${stop.lng}&navigate=yes`;
       const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${stop.lat},${stop.lng}`;
@@ -449,6 +457,14 @@ export function RouteMap({
       marker.on('mouseover', () => onStopHoverRef.current?.(stop.id));
       marker.on('mouseout', () => onStopHoverRef.current?.(null));
       marker.on('click', () => onStopClickRef.current?.(stop.id));
+      marker.on('dragend', () => {
+        const pos = marker.getLatLng();
+        onStopDragEndRef.current?.(
+          stop.id,
+          Number(pos.lat.toFixed(6)),
+          Number(pos.lng.toFixed(6))
+        );
+      });
 
       markersByIdRef.current.set(stop.id, { marker, baseZ });
       boundsPoints.push([stop.lat, stop.lng]);

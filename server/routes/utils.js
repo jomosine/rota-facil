@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { lookupCep } from '../services/viacep.js';
-import { geocodeAddress } from '../services/geocoder.js';
+import { NominatimQueue } from '../services/geoQueueAndCache.js';
 
 const SEED_ADDRESSES = [
   {
@@ -167,7 +167,7 @@ const SEED_DRIVERS = [
   },
 ];
 
-export function createUtilsRouter(db) {
+export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
   const router = Router();
 
   router.get('/health', (_req, res) => {
@@ -258,11 +258,19 @@ export function createUtilsRouter(db) {
 
   router.post('/geocode', async (req, res) => {
     try {
-      const result = await geocodeAddress(req.body || {});
-      if (!result) {
-        return res.status(404).json({ error: 'Não foi possível localizar coordenadas para este endereço.' });
+      const result = await geoQueue.resolveStop(req.body || {});
+      if (result.lat === null || result.lng === null) {
+        return res
+          .status(404)
+          .json({ error: 'Não foi possível localizar coordenadas para este endereço.' });
       }
-      return res.json(result);
+      return res.json({
+        lat: result.lat,
+        lng: result.lng,
+        precision: result.precision_type,
+        status_geo: result.status_geo,
+        fromCache: result.fromCache,
+      });
     } catch (err) {
       return res.status(500).json({ error: err.message || 'Erro ao geocodificar endereço.' });
     }

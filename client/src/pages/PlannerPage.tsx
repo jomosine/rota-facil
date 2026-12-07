@@ -25,6 +25,7 @@ import {
   type MapStopMarker,
 } from '../components/RouteMap';
 import { useToast } from '../components/Toast';
+import { useRouteRecalculation } from '../hooks/useRouteRecalculation';
 import type { Address, Driver, PlannedRoute } from '../types';
 import { formatAddressLine, formatDistance, formatDuration } from '../utils/format';
 import { buildGoogleMapsLegs, buildWazeUrl, buildWhatsAppRouteText } from '../utils/navigationLinks';
@@ -67,6 +68,16 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
   const [saving, setSaving] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [error, setError] = useState('');
+
+  const { moveStop: moveStopViaHook, updateStopCoordinates } = useRouteRecalculation({
+    depotId,
+    returnToDepot,
+    plannedRoutes,
+    setPlannedRoutes,
+    setAddresses,
+    setRecalculating,
+    setError,
+  });
 
   useEffect(() => {
     async function load() {
@@ -171,33 +182,11 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
   }
 
   async function reorderStop(routeIdx: number, fromIdx: number, toIdx: number) {
-    const targetRoute = plannedRoutes[routeIdx];
-    if (!targetRoute || !depotId) return;
-    if (toIdx < 0 || toIdx >= targetRoute.stops.length || fromIdx === toIdx) return;
-
-    const reordered = [...targetRoute.stops];
-    const [moved] = reordered.splice(fromIdx, 1);
-    reordered.splice(toIdx, 0, moved);
-
-    setRecalculating(true);
-    try {
-      const updated = await api.recalculateRoute({
-        depotId: Number(depotId),
-        stopAddressIds: reordered.map((s) => s.id),
-        driverId: targetRoute.driver?.id ?? null,
-        returnToDepot,
-      });
-      setPlannedRoutes((prev) => prev.map((r, idx) => (idx === routeIdx ? updated : r)));
-      toast.info('Ordem atualizada e rota recalculada.');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao recalcular ordem.');
-    } finally {
-      setRecalculating(false);
-    }
+    await moveStopViaHook(routeIdx, fromIdx, toIdx);
   }
 
   async function moveStop(routeIdx: number, stopIdx: number, direction: -1 | 1) {
-    await reorderStop(routeIdx, stopIdx, stopIdx + direction);
+    await moveStopViaHook(routeIdx, stopIdx, stopIdx + direction);
   }
 
   async function handleSaveRoutes() {
@@ -370,6 +359,16 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
         stopCardRefs.current.get(idStr)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
     });
+  }
+
+  function handleMapStopDragEnd(rawId: number | string, lat: number, lng: number) {
+    const idStr = String(rawId);
+    const dashIdx = idStr.indexOf('-');
+    if (dashIdx <= 0) return;
+    const routeIdx = Number(idStr.slice(0, dashIdx));
+    const stopId = Number(idStr.slice(dashIdx + 1));
+    if (!Number.isInteger(routeIdx) || !Number.isInteger(stopId)) return;
+    void updateStopCoordinates(routeIdx, stopId, { lat, lng });
   }
 
   const activeRoute = plannedRoutes[activeRouteIdx] || null;
@@ -719,7 +718,7 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
               {/* Timeline Rolável */}
               <div className="flex-1 overflow-y-auto p-4 space-y-1">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2">
-                  <span>Linha do Tempo da Rota</span>
+                  <span>Linha do Tempo (arraste cards ou pinos)</span>
                   {recalculating && (
                     <span className="inline-flex items-center gap-1 text-br-green dark:text-br-yellow">
                       <Loader2 className="h-3 w-3 animate-spin" /> Recalculando...
@@ -989,6 +988,7 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
           focusStopRequest={focusStopRequest}
           onStopHover={(id) => setHoveredStopId(id === null ? null : String(id))}
           onStopClick={handleMapStopClick}
+          onStopDragEnd={handleMapStopDragEnd}
           legend={mapLegend}
         />
       </div>

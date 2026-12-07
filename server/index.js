@@ -8,16 +8,18 @@ import { createAddressesRouter } from './routes/addresses.js';
 import { createDriversRouter } from './routes/drivers.js';
 import { createRoutesApiRouter } from './routes/routesApi.js';
 import { createUtilsRouter } from './routes/utils.js';
+import { NominatimQueue } from './services/geoQueueAndCache.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export function createApp(db, options = {}) {
   const app = express();
+  const geoQueue = options.geoQueue || new NominatimQueue(db);
   app.use(cors());
   app.use(express.json({ limit: '5mb' }));
 
-  app.use('/api', createUtilsRouter(db));
-  app.use('/api/addresses', createAddressesRouter(db));
+  app.use('/api', createUtilsRouter(db, geoQueue));
+  app.use('/api/addresses', createAddressesRouter(db, geoQueue));
   app.use('/api/drivers', createDriversRouter(db));
   app.use('/api/routes', createRoutesApiRouter(db, options));
 
