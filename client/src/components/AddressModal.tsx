@@ -4,6 +4,7 @@ import { api } from '../api';
 import type { Address, GeocodeStatus } from '../types';
 import { formatCepMask } from '../utils/format';
 import { PinPickerMap } from './PinPickerMap';
+import { useToast } from './Toast';
 
 interface AddressModalProps {
   address?: Address | null;
@@ -12,6 +13,7 @@ interface AddressModalProps {
 }
 
 export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
+  const toast = useToast();
   const [name, setName] = useState(address?.name || '');
   const [phone, setPhone] = useState(address?.phone || '');
   const [cep, setCep] = useState(address?.cep || '');
@@ -49,6 +51,7 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
       if (data.state) setState(data.state);
       if (data.complement && !complement) setComplement(data.complement);
       setInfo('Endereço preenchido via ViaCEP.');
+      toast.info('Endereço preenchido via ViaCEP.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao consultar CEP.');
     } finally {
@@ -113,8 +116,10 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
 
       if (address) {
         await api.updateAddress(address.id, payload);
+        toast.success('Endereço atualizado com sucesso!');
       } else {
         await api.createAddress(payload);
+        toast.success('Endereço cadastrado com sucesso!');
       }
       onSaved();
     } catch (err) {
@@ -125,8 +130,8 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white dark:bg-br-navy-card shadow-2xl border border-slate-200 dark:border-br-navy-border">
+    <div className="animate-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+      <div className="animate-modal-enter max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white dark:bg-br-navy-card shadow-2xl border border-slate-200 dark:border-br-navy-border">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy-card px-6 py-4">
           <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
             {address ? 'Editar Endereço' : 'Novo Endereço'}

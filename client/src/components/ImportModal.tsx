@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { CheckCircle2, Download, FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
 import { api } from '../api';
 import type { ImportPreviewResult } from '../types';
+import { useToast } from './Toast';
 
 interface ImportModalProps {
   onClose: () => void;
@@ -9,6 +10,7 @@ interface ImportModalProps {
 }
 
 export function ImportModal({ onClose, onImported }: ImportModalProps) {
+  const toast = useToast();
   const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -56,6 +58,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
       }
 
       setFinishedMsg(`${res.insertedCount} endereço(s) importado(s) com sucesso!`);
+      toast.success(`${res.insertedCount} endereço(s) importado(s) com sucesso!`);
       setTimeout(() => {
         onImported();
       }, 900);
@@ -66,8 +69,8 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white dark:bg-br-navy-card shadow-2xl border border-slate-200 dark:border-br-navy-border">
+    <div className="animate-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+      <div className="animate-modal-enter max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white dark:bg-br-navy-card shadow-2xl border border-slate-200 dark:border-br-navy-border">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy-card px-6 py-4">
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="h-5 w-5 text-br-green dark:text-br-yellow" />

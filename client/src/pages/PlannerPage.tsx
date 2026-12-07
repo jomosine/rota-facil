@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  GripVertical,
   Loader2,
   Navigation,
   Save,
@@ -14,6 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api } from '../api';
+import { AnimatedNumber } from '../components/AnimatedNumber';
 import {
   RouteMap,
   splitReturnPolyline,
@@ -22,6 +24,7 @@ import {
   type MapPolyline,
   type MapStopMarker,
 } from '../components/RouteMap';
+import { useToast } from '../components/Toast';
 import type { Address, Driver, PlannedRoute } from '../types';
 import { formatAddressLine, formatDistance, formatDuration } from '../utils/format';
 import { buildGoogleMapsLegs, buildWazeUrl, buildWhatsAppRouteText } from '../utils/navigationLinks';
@@ -31,6 +34,7 @@ interface PlannerPageProps {
 }
 
 export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
+  const toast = useToast();
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loadingData, setLoadingData] = useState(true);
@@ -49,6 +53,8 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
   const [focusStopRequest, setFocusStopRequest] = useState<{ id: string; seq: number } | null>(
     null
   );
+  const [draggedStopIdx, setDraggedStopIdx] = useState<number | null>(null);
+  const [dragOverStopIdx, setDragOverStopIdx] = useState<number | null>(null);
   const stopCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const [routeBaseName, setRouteBaseName] = useState(
@@ -152,6 +158,11 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
       setPlannedRoutes(res.routes);
       setActiveRouteIdx(0);
       setPanelMode('result');
+      toast.success(
+        res.routes.length > 1
+          ? `${res.routes.length} rotas traçadas e otimizadas!`
+          : 'Rota traçada e otimizada!'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao traçar rota.');
     } finally {
@@ -159,15 +170,14 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
     }
   }
 
-  async function moveStop(routeIdx: number, stopIdx: number, direction: -1 | 1) {
+  async function reorderStop(routeIdx: number, fromIdx: number, toIdx: number) {
     const targetRoute = plannedRoutes[routeIdx];
     if (!targetRoute || !depotId) return;
-    const nextIdx = stopIdx + direction;
-    if (nextIdx < 0 || nextIdx >= targetRoute.stops.length) return;
+    if (toIdx < 0 || toIdx >= targetRoute.stops.length || fromIdx === toIdx) return;
 
     const reordered = [...targetRoute.stops];
-    const [moved] = reordered.splice(stopIdx, 1);
-    reordered.splice(nextIdx, 0, moved);
+    const [moved] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, moved);
 
     setRecalculating(true);
     try {
@@ -178,11 +188,16 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
         returnToDepot,
       });
       setPlannedRoutes((prev) => prev.map((r, idx) => (idx === routeIdx ? updated : r)));
+      toast.info('Ordem atualizada e rota recalculada.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao recalcular ordem.');
     } finally {
       setRecalculating(false);
     }
+  }
+
+  async function moveStop(routeIdx: number, stopIdx: number, direction: -1 | 1) {
+    await reorderStop(routeIdx, stopIdx, stopIdx + direction);
   }
 
   async function handleSaveRoutes() {
@@ -221,6 +236,11 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
 
       const res = await api.saveRoutes(payload);
       if (res.createdIds.length > 0) {
+        toast.success(
+          res.createdIds.length > 1
+            ? `${res.createdIds.length} rotas salvas com sucesso!`
+            : 'Rota salva com sucesso!'
+        );
         onRouteSaved(res.createdIds[0]);
       }
     } catch (err) {
@@ -258,6 +278,7 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
 
     void navigator.clipboard.writeText(text);
     setCopiedIdx(idx);
+    toast.success('Roteiro copiado para enviar no WhatsApp!');
     setTimeout(() => setCopiedIdx(null), 2200);
   }
 
@@ -371,7 +392,7 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
   }
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] lg:h-screen flex-col lg:flex-row overflow-hidden">
+    <div className="flex h-full flex-col lg:flex-row overflow-hidden">
       {/* Painel Esquerdo */}
       <div className="w-full lg:w-[470px] shrink-0 flex flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy-card overflow-hidden">
         {/* Cabeçalho e Abas de Etapa (Região Comum) */}
@@ -429,7 +450,7 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
 
         {/* Conteúdo da Etapa */}
         {panelMode === 'config' ? (
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div key="config" className="flex-1 overflow-y-auto p-4 space-y-4 animate-page-enter">
             <div className="space-y-3 rounded-xl border border-slate-200 dark:border-br-navy-border bg-slate-50/70 dark:bg-br-navy/50 p-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -589,7 +610,7 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
           </div>
         ) : (
           activeRoute && (
-            <div className="flex flex-1 flex-col overflow-hidden">
+            <div key="result" className="flex flex-1 flex-col overflow-hidden animate-page-enter">
               {/* Resumo Fixo no Topo */}
               <div className="shrink-0 border-b border-slate-200 dark:border-br-navy-border p-4 space-y-3 bg-white dark:bg-br-navy-card">
                 {plannedRoutes.length > 1 && (
@@ -637,18 +658,26 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
                 <div className="grid grid-cols-3 gap-2 rounded-xl bg-br-blue dark:bg-[#081b44] border border-br-blue-light/40 p-3 text-white">
                   <div>
                     <div className="text-[10px] uppercase text-blue-200">Paradas</div>
-                    <div className="text-base font-bold text-br-yellow">{activeRoute.stops.length}</div>
+                    <div className="text-base font-bold text-br-yellow">
+                      <AnimatedNumber value={activeRoute.stops.length} />
+                    </div>
                   </div>
                   <div>
                     <div className="text-[10px] uppercase text-blue-200">Distância</div>
                     <div className="text-base font-bold">
-                      {formatDistance(activeRoute.totalDistanceM)}
+                      <AnimatedNumber
+                        value={activeRoute.totalDistanceM}
+                        format={(n) => formatDistance(n)}
+                      />
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] uppercase text-blue-200">Tempo Est.</div>
                     <div className="text-base font-bold">
-                      {formatDuration(activeRoute.totalDurationS)}
+                      <AnimatedNumber
+                        value={activeRoute.totalDurationS}
+                        format={(n) => formatDuration(n)}
+                      />
                     </div>
                   </div>
                 </div>
@@ -730,7 +759,7 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
                         </span>
                       </div>
 
-                      {/* Card da parada */}
+                      {/* Card da parada (com Drag & Drop) */}
                       <div
                         ref={(el) => {
                           if (el) {
@@ -738,6 +767,36 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
                           } else {
                             stopCardRefs.current.delete(markerKey);
                           }
+                        }}
+                        draggable={!recalculating}
+                        onDragStart={(e) => {
+                          setDraggedStopIdx(sIdx);
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverStopIdx !== sIdx) {
+                            setDragOverStopIdx(sIdx);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverStopIdx === sIdx) {
+                            setDragOverStopIdx(null);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const from = draggedStopIdx;
+                          setDraggedStopIdx(null);
+                          setDragOverStopIdx(null);
+                          if (from !== null && from !== sIdx) {
+                            void reorderStop(activeRouteIdx, from, sIdx);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDraggedStopIdx(null);
+                          setDragOverStopIdx(null);
                         }}
                         onMouseEnter={() => setHoveredStopId(markerKey)}
                         onMouseLeave={() => setHoveredStopId(null)}
@@ -747,12 +806,22 @@ export function PlannerPage({ onRouteSaved }: PlannerPageProps) {
                             seq: (prev?.seq ?? 0) + 1,
                           }))
                         }
-                        className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer transition-all ${
-                          isHighlighted
-                            ? 'border-br-green ring-2 ring-br-green/25 bg-emerald-50/40 dark:bg-emerald-950/30'
-                            : 'border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy/50 hover:border-slate-300 dark:hover:border-blue-700'
+                        className={`flex items-start gap-2 rounded-xl border p-2.5 cursor-pointer transition-all ${
+                          draggedStopIdx === sIdx
+                            ? 'opacity-45 scale-[0.98] border-slate-300 dark:border-br-navy-border'
+                            : dragOverStopIdx === sIdx && draggedStopIdx !== null
+                              ? 'border-br-green ring-2 ring-br-yellow bg-emerald-50/60 dark:bg-emerald-950/40'
+                              : isHighlighted
+                                ? 'border-br-green ring-2 ring-br-green/25 bg-emerald-50/40 dark:bg-emerald-950/30'
+                                : 'border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy/50 hover:border-slate-300 dark:hover:border-blue-700'
                         }`}
                       >
+                        <div
+                          className="mt-1 shrink-0 cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500 dark:text-slate-600 dark:hover:text-slate-400"
+                          title="Arraste para reordenar"
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </div>
                         <div
                           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white mt-0.5"
                           style={{ backgroundColor: activeRouteColor }}

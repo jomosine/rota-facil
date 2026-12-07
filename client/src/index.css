@@ -116,7 +116,15 @@ html.dark {
   pointer-events: none;
 }
 
+.custom-pin-wrapper {
+  position: relative;
+  width: 30px;
+  height: 30px;
+}
+
 .custom-pin-badge {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -129,6 +137,37 @@ html.dark {
   border: 2.5px solid #ffffff;
   box-shadow: 0 3px 10px rgba(0, 39, 118, 0.35);
   transition: transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
+}
+
+.custom-pin-pulse-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 9999px;
+  animation: gpsPulseRing 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+.custom-pin-pop {
+  animation: pinPopIn 360ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.custom-sim-vehicle-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background-color: #009c3b;
+  color: #ffffff;
+  border: 2.5px solid #ffdf00;
+  box-shadow: 0 4px 14px rgba(0, 39, 118, 0.5);
+}
+
+.route-flow-overlay {
+  animation: routeFlowDash 1.4s linear infinite;
+  pointer-events: none;
 }
 
 .custom-pin-highlighted .custom-pin-badge {
@@ -167,4 +206,140 @@ html.dark {
   border: 2px solid #ffffff;
   box-shadow: 0 2px 6px rgba(0, 39, 118, 0.28);
   opacity: 0.85;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modalScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(20px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes checkPop {
+  0% {
+    transform: scale(0.75);
+  }
+  60% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes routeFlowDash {
+  to {
+    stroke-dashoffset: -44;
+  }
+}
+
+@keyframes pinPopIn {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes gpsPulseRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.animate-page-enter {
+  animation: fadeSlideUp 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-modal-enter {
+  animation: modalScaleIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-backdrop-enter {
+  animation: backdropFadeIn 180ms ease-out both;
+}
+
+.animate-toast-enter {
+  animation: toastSlideIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-check-pop {
+  animation: checkPop 300ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.dark .skeleton-shimmer {
+  background: linear-gradient(90deg, #10244a 25%, #1b3566 50%, #10244a 75%);
+  background-size: 200% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

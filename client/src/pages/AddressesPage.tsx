@@ -13,10 +13,13 @@ import {
 import { api } from '../api';
 import { AddressModal } from '../components/AddressModal';
 import { ImportModal } from '../components/ImportModal';
+import { TableSkeleton } from '../components/Skeleton';
+import { useToast } from '../components/Toast';
 import type { Address } from '../types';
 import { formatAddressLine, GEOCODE_STATUS_INFO } from '../utils/format';
 
 export function AddressesPage() {
+  const toast = useToast();
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -74,11 +77,13 @@ export function AddressesPage() {
     }
     setBatchLoading(null);
     await loadAddresses();
+    toast.success('Geocodificação dos pendentes finalizada.');
   }
 
   async function handleDelete(addr: Address) {
     if (!window.confirm(`Remover "${addr.name}" do cadastro?`)) return;
     await api.deleteAddress(addr.id);
+    toast.info(`"${addr.name}" removido do cadastro.`);
     await loadAddresses();
   }
 
@@ -192,9 +197,7 @@ export function AddressesPage() {
 
       <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy-card shadow-xs">
         {loading ? (
-          <div className="flex h-48 items-center justify-center">
-            <Loader2 className="h-6 w-6 animate-spin text-br-green" />
-          </div>
+          <TableSkeleton />
         ) : filtered.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
             Nenhum endereço encontrado com os filtros atuais.
