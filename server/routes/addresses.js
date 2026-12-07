@@ -36,61 +36,61 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     }
   });
 
-  router.post('/import/confirm', (req, res) => {
+  router.post('/import/confirm', async (req, res) => {
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
     if (items.length === 0) {
       return res.status(400).json({ error: 'Nenhum endereço válido para importar.' });
     }
 
-    const insert = db.prepare(`
+    const insertSql = `
       INSERT INTO addresses (
         name, phone, email, cep, street, number, complement, neighborhood,
         city, state, notes, lat, lng, geocode_status, is_depot
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    `;
 
-    const inserted = [];
-    db.exec('BEGIN');
     try {
-      for (const item of items) {
-        const lat = toNullableNumber(item.lat);
-        const lng = toNullableNumber(item.lng);
-        const hasCoords = lat !== null && lng !== null;
-        const result = insert.run(
-          String(item.name || '').trim(),
-          String(item.phone || '').trim(),
-          String(item.email || '').trim(),
-          String(item.cep || '').trim(),
-          String(item.street || '').trim(),
-          String(item.number || '').trim(),
-          String(item.complement || '').trim(),
-          String(item.neighborhood || '').trim(),
-          String(item.city || '').trim(),
-          String(item.state || '').trim().toUpperCase().slice(0, 2),
-          String(item.notes || '').trim(),
-          lat,
-          lng,
-          hasCoords ? item.geocode_status || 'ok' : 'pending',
-          item.is_depot ? 1 : 0
-        );
-        inserted.push({
-          id: Number(result.lastInsertRowid),
-          needsGeocode: !hasCoords,
-        });
-      }
-      db.exec('COMMIT');
+      const inserted = await db.transaction(async (tx) => {
+        const rows = [];
+        for (const item of items) {
+          const lat = toNullableNumber(item.lat);
+          const lng = toNullableNumber(item.lng);
+          const hasCoords = lat !== null && lng !== null;
+          const result = await tx.run(insertSql, [
+            String(item.name || '').trim(),
+            String(item.phone || '').trim(),
+            String(item.email || '').trim(),
+            String(item.cep || '').trim(),
+            String(item.street || '').trim(),
+            String(item.number || '').trim(),
+            String(item.complement || '').trim(),
+            String(item.neighborhood || '').trim(),
+            String(item.city || '').trim(),
+            String(item.state || '').trim().toUpperCase().slice(0, 2),
+            String(item.notes || '').trim(),
+            lat,
+            lng,
+            hasCoords ? item.geocode_status || 'ok' : 'pending',
+            item.is_depot ? 1 : 0,
+          ]);
+          rows.push({
+            id: Number(result.lastInsertRowid),
+            needsGeocode: !hasCoords,
+          });
+        }
+        return rows;
+      });
+
+      return res.status(201).json({
+        insertedCount: inserted.length,
+        inserted,
+      });
     } catch (err) {
-      db.exec('ROLLBACK');
       return res.status(500).json({ error: err.message });
     }
-
-    return res.status(201).json({
-      insertedCount: inserted.length,
-      inserted,
-    });
   });
 
-  router.get('/', (req, res) => {
+  router.get('/', async (req, res) => {
     const { search = '', is_depot, geocode_status } = req.query;
     const conditions = ['active = 1'];
     const params = [];
@@ -112,7 +112,7 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     }
 
     const sql = `SELECT * FROM addresses WHERE ${conditions.join(' AND ')} ORDER BY is_depot DESC, name ASC`;
-    const rows = db.prepare(sql).all(...params);
+    const rows = await db.all(sql, params);
     res.json(rows);
   });
 
@@ -142,7 +142,7 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
           city,
           state,
         };
-        geoQueue.saveToCache(buildCacheKey(stopForCache), stopForCache, {
+        await geoQueue.saveToCache(buildCacheKey(stopForCache), stopForCache, {
           lat,
           lng,
           precision_type: 'manual',
@@ -166,14 +166,12 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
       }
     }
 
-    const result = db
-      .prepare(
-        `INSERT INTO addresses (
-          name, phone, email, cep, street, number, complement, neighborhood,
-          city, state, notes, lat, lng, geocode_status, is_depot
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
+    const result = await db.run(
+      `INSERT INTO addresses (
+        name, phone, email, cep, street, number, complement, neighborhood,
+        city, state, notes, lat, lng, geocode_status, is_depot
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
         name,
         String(body.phone || '').trim(),
         String(body.email || '').trim(),
@@ -188,18 +186,19 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
         lat,
         lng,
         geocodeStatus,
-        body.is_depot ? 1 : 0
-      );
+        body.is_depot ? 1 : 0,
+      ]
+    );
 
-    const created = db
-      .prepare('SELECT * FROM addresses WHERE id = ?')
-      .get(Number(result.lastInsertRowid));
+    const created = await db.get('SELECT * FROM addresses WHERE id = ?', [
+      Number(result.lastInsertRowid),
+    ]);
     return res.status(201).json(created);
   });
 
   router.put('/:id', async (req, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT * FROM addresses WHERE id = ? AND active = 1').get(id);
+    const existing = await db.get('SELECT * FROM addresses WHERE id = ? AND active = 1', [id]);
     if (!existing) {
       return res.status(404).json({ error: 'Endereço não encontrado.' });
     }
@@ -229,7 +228,7 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
           city,
           state,
         };
-        geoQueue.saveToCache(buildCacheKey(stopForCache), stopForCache, {
+        await geoQueue.saveToCache(buildCacheKey(stopForCache), stopForCache, {
           lat,
           lng,
           precision_type: 'manual',
@@ -257,38 +256,42 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
       geocodeStatus = 'pending';
     }
 
-    db.prepare(
+    await db.run(
       `UPDATE addresses SET
         name = ?, phone = ?, email = ?, cep = ?, street = ?, number = ?, complement = ?,
         neighborhood = ?, city = ?, state = ?, notes = ?, lat = ?, lng = ?,
         geocode_status = ?, is_depot = ?, updated_at = datetime('now')
-       WHERE id = ?`
-    ).run(
-      name,
-      String(body.phone ?? existing.phone).trim(),
-      String(body.email ?? existing.email).trim(),
-      String(body.cep ?? existing.cep).trim(),
-      street,
-      String(body.number ?? existing.number).trim(),
-      String(body.complement ?? existing.complement).trim(),
-      String(body.neighborhood ?? existing.neighborhood).trim(),
-      city,
-      state,
-      String(body.notes ?? existing.notes).trim(),
-      lat,
-      lng,
-      geocodeStatus,
-      body.is_depot !== undefined ? (body.is_depot ? 1 : 0) : existing.is_depot,
-      id
+       WHERE id = ?`,
+      [
+        name,
+        String(body.phone ?? existing.phone).trim(),
+        String(body.email ?? existing.email).trim(),
+        String(body.cep ?? existing.cep).trim(),
+        street,
+        String(body.number ?? existing.number).trim(),
+        String(body.complement ?? existing.complement).trim(),
+        String(body.neighborhood ?? existing.neighborhood).trim(),
+        city,
+        state,
+        String(body.notes ?? existing.notes).trim(),
+        lat,
+        lng,
+        geocodeStatus,
+        body.is_depot !== undefined ? (body.is_depot ? 1 : 0) : existing.is_depot,
+        id,
+      ]
     );
 
-    const updated = db.prepare('SELECT * FROM addresses WHERE id = ?').get(id);
+    const updated = await db.get('SELECT * FROM addresses WHERE id = ?', [id]);
     return res.json(updated);
   });
 
-  router.delete('/:id', (req, res) => {
+  router.delete('/:id', async (req, res) => {
     const id = Number(req.params.id);
-    const info = db.prepare("UPDATE addresses SET active = 0, updated_at = datetime('now') WHERE id = ?").run(id);
+    const info = await db.run(
+      "UPDATE addresses SET active = 0, updated_at = datetime('now') WHERE id = ?",
+      [id]
+    );
     if (info.changes === 0) {
       return res.status(404).json({ error: 'Endereço não encontrado.' });
     }
@@ -297,23 +300,26 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
 
   router.post('/:id/geocode', async (req, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT * FROM addresses WHERE id = ? AND active = 1').get(id);
+    const existing = await db.get('SELECT * FROM addresses WHERE id = ? AND active = 1', [id]);
     if (!existing) {
       return res.status(404).json({ error: 'Endereço não encontrado.' });
     }
 
     const geo = await geoQueue.resolveStop(existing);
     if (geo.lat === null || geo.lng === null) {
-      db.prepare("UPDATE addresses SET geocode_status = 'failed', updated_at = datetime('now') WHERE id = ?").run(id);
-      const updated = db.prepare('SELECT * FROM addresses WHERE id = ?').get(id);
+      await db.run("UPDATE addresses SET geocode_status = 'failed', updated_at = datetime('now') WHERE id = ?", [
+        id,
+      ]);
+      const updated = await db.get('SELECT * FROM addresses WHERE id = ?', [id]);
       return res.status(404).json({ error: 'Coordenadas não encontradas.', address: updated });
     }
 
-    db.prepare(
-      "UPDATE addresses SET lat = ?, lng = ?, geocode_status = 'ok', updated_at = datetime('now') WHERE id = ?"
-    ).run(geo.lat, geo.lng, id);
+    await db.run(
+      "UPDATE addresses SET lat = ?, lng = ?, geocode_status = 'ok', updated_at = datetime('now') WHERE id = ?",
+      [geo.lat, geo.lng, id]
+    );
 
-    const updated = db.prepare('SELECT * FROM addresses WHERE id = ?').get(id);
+    const updated = await db.get('SELECT * FROM addresses WHERE id = ?', [id]);
     return res.json({
       address: updated,
       precision: geo.precision_type,

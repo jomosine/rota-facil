@@ -43,24 +43,22 @@ export class NominatimQueue {
     this.queue = Promise.resolve();
   }
 
-  getFromCache(cacheKey) {
-    return this.db
-      .prepare('SELECT lat, lng, precision_type FROM geo_cache WHERE cache_key = ?')
-      .get(cacheKey);
+  async getFromCache(cacheKey) {
+    return this.db.get('SELECT lat, lng, precision_type FROM geo_cache WHERE cache_key = ?', [
+      cacheKey,
+    ]);
   }
 
-  saveToCache(cacheKey, stop, result) {
+  async saveToCache(cacheKey, stop, result) {
     const resolvedAddress = stop.address || stop.street || '';
     const resolvedUf = stop.uf || stop.state || '';
-    this.db
-      .prepare(
-        `
+    await this.db.run(
+      `
         INSERT OR REPLACE INTO geo_cache
         (cache_key, cep, address, number, neighborhood, city, uf, lat, lng, precision_type, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `
-      )
-      .run(
+      `,
+      [
         cacheKey,
         String(stop.cep || '').replace(/\D/g, ''),
         String(resolvedAddress),
@@ -71,8 +69,9 @@ export class NominatimQueue {
         Number(result.lat),
         Number(result.lng),
         result.precision_type || 'exact',
-        new Date().toISOString()
-      );
+        new Date().toISOString(),
+      ]
+    );
   }
 
   async waitTurn() {
@@ -131,7 +130,7 @@ export class NominatimQueue {
       uf,
     };
     const cacheKey = buildCacheKey(initialNormalized);
-    const cached = this.getFromCache(cacheKey);
+    const cached = await this.getFromCache(cacheKey);
 
     if (cached) {
       return {
@@ -174,7 +173,7 @@ export class NominatimQueue {
     const enrichedStop = { cep: cleanCep, address, number, neighborhood, city, uf };
     const enrichedCacheKey = buildCacheKey(enrichedStop);
     if (enrichedCacheKey !== cacheKey) {
-      const enrichedCached = this.getFromCache(enrichedCacheKey);
+      const enrichedCached = await this.getFromCache(enrichedCacheKey);
       if (enrichedCached) {
         return {
           lat: enrichedCached.lat,
@@ -197,9 +196,9 @@ export class NominatimQueue {
       const exactHit = await this.searchNominatim(fullQuery);
       if (exactHit) {
         const found = { ...exactHit, precision_type: 'exact' };
-        this.saveToCache(cacheKey, enrichedStop, found);
+        await this.saveToCache(cacheKey, enrichedStop, found);
         if (enrichedCacheKey !== cacheKey) {
-          this.saveToCache(enrichedCacheKey, enrichedStop, found);
+          await this.saveToCache(enrichedCacheKey, enrichedStop, found);
         }
         return { ...found, status_geo: 'geocoded', fromCache: false };
       }
@@ -212,9 +211,9 @@ export class NominatimQueue {
       const fbHit = await this.searchNominatim(broadQuery);
       if (fbHit) {
         const approx = { ...fbHit, precision_type: 'fallback' };
-        this.saveToCache(cacheKey, enrichedStop, approx);
+        await this.saveToCache(cacheKey, enrichedStop, approx);
         if (enrichedCacheKey !== cacheKey) {
-          this.saveToCache(enrichedCacheKey, enrichedStop, approx);
+          await this.saveToCache(enrichedCacheKey, enrichedStop, approx);
         }
         return { ...approx, status_geo: 'fallback', fromCache: false };
       }

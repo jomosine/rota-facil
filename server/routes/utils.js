@@ -171,27 +171,25 @@ export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
   const router = Router();
 
   router.get('/health', (_req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      storage: db.storageMode || 'unknown',
+      timestamp: new Date().toISOString(),
+    });
   });
 
-  router.get('/dashboard', (_req, res) => {
-    const addrStats = db
-      .prepare(
-        `SELECT
-          COUNT(*) AS totalAddresses,
-          SUM(CASE WHEN lat IS NOT NULL AND lng IS NOT NULL THEN 1 ELSE 0 END) AS geocodedAddresses,
-          SUM(CASE WHEN is_depot = 1 THEN 1 ELSE 0 END) AS depotsCount
-         FROM addresses WHERE active = 1`
-      )
-      .get();
+  router.get('/dashboard', async (_req, res) => {
+    const addrStats = await db.get(
+      `SELECT
+        COUNT(*) AS totalAddresses,
+        SUM(CASE WHEN lat IS NOT NULL AND lng IS NOT NULL THEN 1 ELSE 0 END) AS geocodedAddresses,
+        SUM(CASE WHEN is_depot = 1 THEN 1 ELSE 0 END) AS depotsCount
+       FROM addresses WHERE active = 1`
+    );
 
-    const driverStats = db
-      .prepare('SELECT COUNT(*) AS activeDrivers FROM drivers WHERE active = 1')
-      .get();
+    const driverStats = await db.get('SELECT COUNT(*) AS activeDrivers FROM drivers WHERE active = 1');
 
-    const routeStatusRows = db
-      .prepare('SELECT status, COUNT(*) AS count FROM routes GROUP BY status')
-      .all();
+    const routeStatusRows = await db.all('SELECT status, COUNT(*) AS count FROM routes GROUP BY status');
 
     const routesByStatus = {
       planejada: 0,
@@ -203,32 +201,28 @@ export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
       routesByStatus[r.status] = r.count;
     }
 
-    const deliveryRow = db
-      .prepare(
-        `SELECT
-          COUNT(*) AS total,
-          SUM(CASE WHEN status = 'entregue' THEN 1 ELSE 0 END) AS delivered,
-          SUM(CASE WHEN status = 'pendente' THEN 1 ELSE 0 END) AS pending,
-          SUM(CASE WHEN status = 'em_rota' THEN 1 ELSE 0 END) AS inRoute,
-          SUM(CASE WHEN status = 'falha' THEN 1 ELSE 0 END) AS failed
-         FROM route_stops`
-      )
-      .get();
+    const deliveryRow = await db.get(
+      `SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'entregue' THEN 1 ELSE 0 END) AS delivered,
+        SUM(CASE WHEN status = 'pendente' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN status = 'em_rota' THEN 1 ELSE 0 END) AS inRoute,
+        SUM(CASE WHEN status = 'falha' THEN 1 ELSE 0 END) AS failed
+       FROM route_stops`
+    );
 
-    const recentRoutes = db
-      .prepare(
-        `SELECT r.id, r.name, r.scheduled_date, r.status, r.total_distance_m, r.total_duration_s,
-                d.name AS driver_name, d.color AS driver_color,
-                COUNT(rs.id) AS total_stops,
-                SUM(CASE WHEN rs.status = 'entregue' THEN 1 ELSE 0 END) AS delivered_stops
-         FROM routes r
-         LEFT JOIN drivers d ON d.id = r.driver_id
-         LEFT JOIN route_stops rs ON rs.route_id = r.id
-         GROUP BY r.id
-         ORDER BY r.created_at DESC, r.id DESC
-         LIMIT 5`
-      )
-      .all();
+    const recentRoutes = await db.all(
+      `SELECT r.id, r.name, r.scheduled_date, r.status, r.total_distance_m, r.total_duration_s,
+              d.name AS driver_name, d.color AS driver_color,
+              COUNT(rs.id) AS total_stops,
+              SUM(CASE WHEN rs.status = 'entregue' THEN 1 ELSE 0 END) AS delivered_stops
+       FROM routes r
+       LEFT JOIN drivers d ON d.id = r.driver_id
+       LEFT JOIN route_stops rs ON rs.route_id = r.id
+       GROUP BY r.id
+       ORDER BY r.created_at DESC, r.id DESC
+       LIMIT 5`
+    );
 
     res.json({
       totalAddresses: addrStats?.totalAddresses || 0,
@@ -276,64 +270,76 @@ export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
     }
   });
 
-  router.post('/seed', (_req, res) => {
-    let insertedAddresses = 0;
-    let insertedDrivers = 0;
-
-    const findAddrByName = db.prepare('SELECT id FROM addresses WHERE name = ? AND active = 1');
-    const insertAddr = db.prepare(`
+  router.post('/seed', async (_req, res) => {
+    const insertAddrSql = `
       INSERT INTO addresses (
         name, phone, cep, street, number, neighborhood, city, state, notes,
         lat, lng, geocode_status, is_depot
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    `;
 
-    const findDriverByName = db.prepare('SELECT id FROM drivers WHERE name = ? AND active = 1');
-    const insertDriver = db.prepare(`
+    const insertDriverSql = `
       INSERT INTO drivers (name, phone, vehicle_type, vehicle_plate, max_stops, color)
       VALUES (?, ?, ?, ?, ?, ?)
-    `);
+    `;
 
-    db.exec('BEGIN');
     try {
-      for (const a of SEED_ADDRESSES) {
-        if (!findAddrByName.get(a.name)) {
-          insertAddr.run(
-            a.name,
-            a.phone,
-            a.cep,
-            a.street,
-            a.number,
-            a.neighborhood,
-            a.city,
-            a.state,
-            a.notes,
-            a.lat,
-            a.lng,
-            a.geocode_status,
-            a.is_depot
-          );
-          insertedAddresses++;
-        }
-      }
+      const { insertedAddresses, insertedDrivers } = await db.transaction(async (tx) => {
+        let addrCount = 0;
+        let driverCount = 0;
 
-      for (const d of SEED_DRIVERS) {
-        if (!findDriverByName.get(d.name)) {
-          insertDriver.run(d.name, d.phone, d.vehicle_type, d.vehicle_plate, d.max_stops, d.color);
-          insertedDrivers++;
+        for (const a of SEED_ADDRESSES) {
+          const existing = await tx.get('SELECT id FROM addresses WHERE name = ? AND active = 1', [
+            a.name,
+          ]);
+          if (!existing) {
+            await tx.run(insertAddrSql, [
+              a.name,
+              a.phone,
+              a.cep,
+              a.street,
+              a.number,
+              a.neighborhood,
+              a.city,
+              a.state,
+              a.notes,
+              a.lat,
+              a.lng,
+              a.geocode_status,
+              a.is_depot,
+            ]);
+            addrCount++;
+          }
         }
-      }
-      db.exec('COMMIT');
+
+        for (const d of SEED_DRIVERS) {
+          const existing = await tx.get('SELECT id FROM drivers WHERE name = ? AND active = 1', [
+            d.name,
+          ]);
+          if (!existing) {
+            await tx.run(insertDriverSql, [
+              d.name,
+              d.phone,
+              d.vehicle_type,
+              d.vehicle_plate,
+              d.max_stops,
+              d.color,
+            ]);
+            driverCount++;
+          }
+        }
+
+        return { insertedAddresses: addrCount, insertedDrivers: driverCount };
+      });
+
+      return res.json({
+        message: 'Dados de exemplo carregados com sucesso.',
+        insertedAddresses,
+        insertedDrivers,
+      });
     } catch (err) {
-      db.exec('ROLLBACK');
       return res.status(500).json({ error: err.message });
     }
-
-    return res.json({
-      message: 'Dados de exemplo carregados com sucesso.',
-      insertedAddresses,
-      insertedDrivers,
-    });
   });
 
   return router;

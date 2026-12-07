@@ -24,12 +24,19 @@ export function createApp(db, options = {}) {
   app.use('/api/routes', createRoutesApiRouter(db, options));
 
   const distDir = path.resolve(__dirname, '..', 'client', 'dist');
-  if (fs.existsSync(distDir)) {
+  if (options.serveStatic !== false && fs.existsSync(distDir)) {
     app.use(express.static(distDir));
     app.get(/^(?!\/api\/).*/, (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  app.use((err, _req, res, _next) => {
+    console.error('[API Error]', err);
+    res.status(err.status || 500).json({
+      error: err.message || 'Erro interno no servidor.',
+    });
+  });
 
   return app;
 }
@@ -37,7 +44,7 @@ export function createApp(db, options = {}) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = Number(process.env.PORT) || 3001;
-  const db = createDatabase();
+  const db = await createDatabase();
   const app = createApp(db);
   app.listen(port, () => {
     console.log(`Servidor RotaFácil rodando em http://localhost:${port}`);

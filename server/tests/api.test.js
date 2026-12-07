@@ -1,8 +1,9 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createDatabase } from '../db.js';
+import { createDatabase, createTursoAdapter } from '../db.js';
 import { createApp } from '../index.js';
+import vercelHandler from '../../api/index.js';
 import {
   buildHaversineMatrix,
   clusterStopsForDrivers,
@@ -71,7 +72,7 @@ describe('API HTTP e SQLite', () => {
   let db;
 
   before(async () => {
-    db = createDatabase(':memory:');
+    db = await createDatabase(':memory:');
     const app = createApp(db, { useExternalOsrm: false });
     server = http.createServer(app);
     await new Promise((resolve) => {
@@ -85,7 +86,7 @@ describe('API HTTP e SQLite', () => {
 
   after(async () => {
     await new Promise((resolve) => server.close(resolve));
-    db.close();
+    await db.close();
   });
 
   async function apiJson(path, options) {
@@ -101,6 +102,7 @@ describe('API HTTP e SQLite', () => {
     const { status, body } = await apiJson('/api/health');
     assert.equal(status, 200);
     assert.equal(body.status, 'ok');
+    assert.equal(body.storage, 'memory');
   });
 
   it('POST /api/seed popula dados de exemplo de forma idempotente', async () => {
@@ -247,7 +249,7 @@ describe('GeoCache, NominatimQueue e OSRM Service', () => {
   });
 
   it('NominatimQueue reutiliza cache persistente em geo_cache para exact e manual', async () => {
-    const db = createDatabase(':memory:');
+    const db = await createDatabase(':memory:');
     const queue = new NominatimQueue(db, 10);
     const stop = {
       cep: '01310-100',
@@ -259,7 +261,7 @@ describe('GeoCache, NominatimQueue e OSRM Service', () => {
     };
     const key = buildCacheKey(stop);
 
-    queue.saveToCache(key, stop, { lat: -23.56241, lng: -46.65445, precision_type: 'manual' });
+    await queue.saveToCache(key, stop, { lat: -23.56241, lng: -46.65445, precision_type: 'manual' });
     const resolved = await queue.resolveStop(stop);
 
     assert.equal(resolved.fromCache, true);
@@ -268,7 +270,7 @@ describe('GeoCache, NominatimQueue e OSRM Service', () => {
     assert.equal(resolved.lat, -23.56241);
     assert.equal(resolved.lng, -46.65445);
 
-    db.close();
+    await db.close();
   });
 
   it('osrmService aplica fallback Haversine acima de 80 pontos e no modo offline', async () => {
@@ -293,5 +295,106 @@ describe('GeoCache, NominatimQueue e OSRM Service', () => {
     assert.equal(routeGeo.coordinates.length, 3);
     assert.equal(routeGeo.legs.length, 2);
     assert.ok(routeGeo.distanceKm > 0);
+  });
+});
+
+describe('Adaptador Turso e Entrypoint Vercel', () => {
+  it('createTursoAdapter mapeia colunas, BigInt e transações (commit e rollback)', async () => {
+    const events = [];
+    const mockTx = {
+      async execute({ sql, args }) {
+        events.push({ type: 'tx.execute', sql, args });
+        return { columns: [], rows: [], rowsAffected: 1, lastInsertRowid: 7n };
+      },
+      async commit() {
+        events.push({ type: 'tx.commit' });
+      },
+      async rollback() {
+        events.push({ type: 'tx.rollback' });
+      },
+      close() {
+        events.push({ type: 'tx.close' });
+      },
+    };
+
+    const mockClient = {
+      async execute({ sql, args }) {
+        if (sql.startsWith('SELECT')) {
+          return {
+            columns: ['id', 'name'],
+            rows: [{ 0: 12n, 1: 'Ponto A', id: 12n, name: 'Ponto A' }],
+          };
+        }
+        return { columns: [], rows: [], rowsAffected: 1, lastInsertRowid: 42n, args };
+      },
+      async executeMultiple(sql) {
+        events.push({ type: 'exec', sql });
+      },
+      async transaction(mode) {
+        events.push({ type: 'tx.start', mode });
+        return mockTx;
+      },
+      close() {
+        events.push({ type: 'client.close' });
+      },
+    };
+
+    const adapter = createTursoAdapter(mockClient);
+    assert.equal(adapter.storageMode, 'turso');
+
+    const row = await adapter.get('SELECT id, name FROM addresses WHERE id = ?', [12]);
+    assert.deepEqual(row, { id: 12, name: 'Ponto A' });
+
+    const allRows = await adapter.all('SELECT id, name FROM addresses');
+    assert.deepEqual(allRows, [{ id: 12, name: 'Ponto A' }]);
+
+    const runRes = await adapter.run('INSERT INTO addresses (name) VALUES (?)', [undefined]);
+    assert.deepEqual(runRes, { changes: 1, lastInsertRowid: 42 });
+
+    const txResult = await adapter.transaction(async (tx) => {
+      const r = await tx.run('INSERT INTO drivers (name) VALUES (?)', ['Carlos']);
+      return r.lastInsertRowid;
+    });
+    assert.equal(txResult, 7);
+    assert.ok(events.some((e) => e.type === 'tx.commit'));
+    assert.ok(events.some((e) => e.type === 'tx.close'));
+
+    await assert.rejects(
+      () =>
+        adapter.transaction(async () => {
+          throw new Error('falha simulada');
+        }),
+      /falha simulada/
+    );
+    assert.ok(events.some((e) => e.type === 'tx.rollback'));
+
+    await adapter.close();
+    assert.ok(events.some((e) => e.type === 'client.close'));
+  });
+
+  it('Handler serverless api/index.js responde 200 em /api/health', async () => {
+    const prevDbPath = process.env.DB_PATH;
+    const prevTurso = process.env.TURSO_DATABASE_URL;
+    process.env.DB_PATH = ':memory:';
+    delete process.env.TURSO_DATABASE_URL;
+
+    const srv = http.createServer((req, res) => {
+      void vercelHandler(req, res);
+    });
+
+    try {
+      await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+      const { port } = srv.address();
+      const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+      const body = await response.json();
+      assert.equal(response.status, 200);
+      assert.equal(body.status, 'ok');
+      assert.equal(body.storage, 'memory');
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+      if (prevDbPath === undefined) delete process.env.DB_PATH;
+      else process.env.DB_PATH = prevDbPath;
+      if (prevTurso !== undefined) process.env.TURSO_DATABASE_URL = prevTurso;
+    }
   });
 });

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUpRight,
   CheckCircle2,
   MapPin,
   Navigation,
+  RefreshCw,
   Route,
   Sparkles,
   Truck,
@@ -24,12 +26,16 @@ interface DashboardPageProps {
 export function DashboardPage({ onNavigate, onOpenRouteDetail }: DashboardPageProps) {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   async function loadDashboard() {
     setLoading(true);
+    setError(null);
     try {
       const data = await api.getDashboard();
       setStats(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar painel.');
     } finally {
       setLoading(false);
     }
@@ -39,8 +45,36 @@ export function DashboardPage({ onNavigate, onOpenRouteDetail }: DashboardPagePr
     void loadDashboard();
   }, []);
 
-  if (loading || !stats) {
+  if (loading) {
     return <DashboardSkeleton />;
+  }
+
+  if (error || !stats) {
+    return (
+      <div className="p-6 max-w-3xl mx-auto">
+        <div className="rounded-2xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-6 text-center space-y-4">
+          <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400">
+            <AlertCircle className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              Não foi possível carregar o painel
+            </h2>
+            <p className="text-sm text-red-700 dark:text-red-300">
+              {error || 'Resposta inválida do servidor.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadDashboard()}
+            className="inline-flex items-center gap-2 rounded-xl bg-br-green px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark cursor-pointer transition-colors"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Tentar novamente
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const isEmpty = stats.totalAddresses === 0 && stats.activeDrivers === 0;

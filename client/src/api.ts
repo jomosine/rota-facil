@@ -11,9 +11,13 @@ import type {
   StopStatus,
 } from './types';
 
+const API_BASE = (
+  (import.meta as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL || ''
+).replace(/\/+$/, '');
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const isFormData = options?.body instanceof FormData;
-  const res = await fetch(url, {
+  const res = await fetch(`${API_BASE}${url}`, {
     ...options,
     headers: {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
