@@ -1,6 +1,16 @@
 import { Router } from 'express';
 import { formatFullAddress } from '../db.js';
 import { calculateSingleRoute, planRoutes } from '../services/routing.js';
+import {
+  parsePositiveIntId,
+  planRoutesSchema,
+  recalculateRouteSchema,
+  ROUTE_STATUS_VALUES,
+  saveRoutesSchema,
+  updateRouteSchema,
+  updateStopSchema,
+  validateBody,
+} from '../validation.js';
 
 async function getByIds(db, table, ids) {
   if (!Array.isArray(ids) || ids.length === 0) return [];
@@ -20,24 +30,29 @@ export function createRoutesApiRouter(db, options = {}) {
   const defaultUseExternalOsrm = options.useExternalOsrm !== false;
 
   router.post('/plan', async (req, res) => {
+    const validated = validateBody(planRoutesSchema, req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
+    }
+
     try {
       const {
         depotId,
-        addressIds = [],
-        driverIds = [],
-        returnToDepot = true,
-        optimize = true,
+        addressIds,
+        driverIds,
+        returnToDepot,
+        optimize,
         useExternalOsrm = defaultUseExternalOsrm,
-      } = req.body || {};
+      } = validated.data;
 
-      const depot = await db.get('SELECT * FROM addresses WHERE id = ? AND active = 1', [
-        Number(depotId),
-      ]);
+      const depot = await db.get('SELECT * FROM addresses WHERE id = ? AND active = 1', [depotId]);
       if (!depot) {
         return res.status(400).json({ error: 'Ponto de partida (depósito) inválido.' });
       }
       if (depot.lat === null || depot.lng === null) {
-        return res.status(400).json({ error: 'O ponto de partida selecionado não possui coordenadas no mapa.' });
+        return res
+          .status(400)
+          .json({ error: 'O ponto de partida selecionado não possui coordenadas no mapa.' });
       }
 
       const stops = await getByIds(db, 'addresses', addressIds);
@@ -57,8 +72,8 @@ export function createRoutesApiRouter(db, options = {}) {
         depot,
         stops,
         drivers,
-        returnToDepot: Boolean(returnToDepot),
-        optimize: Boolean(optimize),
+        returnToDepot,
+        optimize,
         useExternalOsrm,
       });
 
@@ -69,18 +84,21 @@ export function createRoutesApiRouter(db, options = {}) {
   });
 
   router.post('/recalculate', async (req, res) => {
+    const validated = validateBody(recalculateRouteSchema, req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
+    }
+
     try {
       const {
         depotId,
-        stopAddressIds = [],
-        driverId = null,
-        returnToDepot = true,
+        stopAddressIds,
+        driverId,
+        returnToDepot,
         useExternalOsrm = defaultUseExternalOsrm,
-      } = req.body || {};
+      } = validated.data;
 
-      const depot = await db.get('SELECT * FROM addresses WHERE id = ? AND active = 1', [
-        Number(depotId),
-      ]);
+      const depot = await db.get('SELECT * FROM addresses WHERE id = ? AND active = 1', [depotId]);
       if (!depot || depot.lat === null || depot.lng === null) {
         return res.status(400).json({ error: 'Depósito inválido ou sem coordenadas.' });
       }
@@ -91,14 +109,14 @@ export function createRoutesApiRouter(db, options = {}) {
       }
 
       const driver = driverId
-        ? await db.get('SELECT * FROM drivers WHERE id = ? AND active = 1', [Number(driverId)])
+        ? await db.get('SELECT * FROM drivers WHERE id = ? AND active = 1', [driverId])
         : null;
 
       const recalculated = await calculateSingleRoute({
         depot,
         stops,
         driver,
-        returnToDepot: Boolean(returnToDepot),
+        returnToDepot,
         optimize: false,
         useExternalOsrm,
       });
@@ -110,15 +128,18 @@ export function createRoutesApiRouter(db, options = {}) {
   });
 
   router.post('/', async (req, res) => {
-    const routesInput = Array.isArray(req.body?.routes)
-      ? req.body.routes
+    const normalizedPayload = Array.isArray(req.body?.routes)
+      ? { routes: req.body.routes }
       : req.body?.name
-        ? [req.body]
-        : [];
+        ? { routes: [req.body] }
+        : { routes: [] };
 
-    if (routesInput.length === 0) {
-      return res.status(400).json({ error: 'Nenhuma rota enviada para salvar.' });
+    const validated = validateBody(saveRoutesSchema, normalizedPayload);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
     }
+
+    const routesInput = validated.data.routes;
 
     const insertRouteSql = `
       INSERT INTO routes (
@@ -138,44 +159,41 @@ export function createRoutesApiRouter(db, options = {}) {
       const createdIds = await db.transaction(async (tx) => {
         const ids = [];
         for (const r of routesInput) {
-          const stops = Array.isArray(r.stops) ? r.stops : [];
-          if (stops.length === 0) continue;
-
           const today = new Date().toISOString().slice(0, 10);
           const routeRes = await tx.run(insertRouteSql, [
-            String(r.name || `Rota ${today}`).trim(),
-            String(r.scheduled_date || today).trim(),
-            r.driver_id ? Number(r.driver_id) : null,
-            r.depot_id ? Number(r.depot_id) : null,
+            (r.name || `Rota ${today}`).trim(),
+            r.scheduled_date || today,
+            r.driver_id,
+            r.depot_id,
             r.return_to_depot ? 1 : 0,
-            r.status || 'planejada',
-            Number(r.total_distance_m) || 0,
-            Number(r.total_duration_s) || 0,
-            JSON.stringify(Array.isArray(r.polyline) ? r.polyline : []),
-            String(r.notes || '').trim(),
+            r.status,
+            r.total_distance_m,
+            r.total_duration_s,
+            JSON.stringify(r.polyline),
+            r.notes,
           ]);
 
           const routeId = Number(routeRes.lastInsertRowid);
           ids.push(routeId);
 
-          for (let idx = 0; idx < stops.length; idx++) {
-            const s = stops[idx];
+          for (let idx = 0; idx < r.stops.length; idx++) {
+            const s = r.stops[idx];
             const addr = s.address_id
-              ? await tx.get('SELECT * FROM addresses WHERE id = ?', [Number(s.address_id)])
+              ? await tx.get('SELECT * FROM addresses WHERE id = ?', [s.address_id])
               : null;
             const fullAddr = s.full_address || (addr ? formatFullAddress(addr) : '');
             await tx.run(insertStopSql, [
               routeId,
-              s.address_id ? Number(s.address_id) : null,
+              s.address_id,
               s.stop_order || idx + 1,
-              String(s.recipient_name || addr?.name || `Parada ${idx + 1}`).trim(),
+              (s.recipient_name || addr?.name || `Parada ${idx + 1}`).trim(),
               fullAddr,
-              String(s.phone ?? addr?.phone ?? '').trim(),
-              String(s.notes ?? addr?.notes ?? '').trim(),
-              Number(s.lat),
-              Number(s.lng),
-              Number(s.leg_distance_m) || 0,
-              Number(s.leg_duration_s) || 0,
+              (s.phone ?? addr?.phone ?? '').trim(),
+              (s.notes ?? addr?.notes ?? '').trim(),
+              s.lat,
+              s.lng,
+              s.leg_distance_m,
+              s.leg_duration_s,
             ]);
           }
         }
@@ -194,16 +212,28 @@ export function createRoutesApiRouter(db, options = {}) {
     const params = [];
 
     if (status) {
+      const statusStr = String(status);
+      if (!ROUTE_STATUS_VALUES.includes(statusStr)) {
+        return res.status(400).json({ error: 'Filtro de status da rota inválido.' });
+      }
       conditions.push('r.status = ?');
-      params.push(String(status));
+      params.push(statusStr);
     }
     if (driver_id) {
+      const driverCheck = parsePositiveIntId(driver_id, 'driver_id');
+      if (!driverCheck.ok) {
+        return res.status(400).json({ error: driverCheck.error });
+      }
       conditions.push('r.driver_id = ?');
-      params.push(Number(driver_id));
+      params.push(driverCheck.value);
     }
     if (date) {
+      const dateStr = String(date).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        return res.status(400).json({ error: 'Filtro de data deve usar o formato AAAA-MM-DD.' });
+      }
       conditions.push('r.scheduled_date = ?');
-      params.push(String(date));
+      params.push(dateStr);
     }
 
     const rows = await db.all(
@@ -229,7 +259,12 @@ export function createRoutesApiRouter(db, options = {}) {
   });
 
   router.get('/:id', async (req, res) => {
-    const id = Number(req.params.id);
+    const idCheck = parsePositiveIntId(req.params.id, 'ID da rota');
+    if (!idCheck.ok) {
+      return res.status(400).json({ error: idCheck.error });
+    }
+    const id = idCheck.value;
+
     const route = await db.get(
       `SELECT r.*, d.name AS driver_name, d.phone AS driver_phone, d.color AS driver_color,
               d.vehicle_type AS driver_vehicle_type, d.vehicle_plate AS driver_vehicle_plate,
@@ -266,23 +301,33 @@ export function createRoutesApiRouter(db, options = {}) {
   });
 
   router.patch('/:id', async (req, res) => {
-    const id = Number(req.params.id);
+    const idCheck = parsePositiveIntId(req.params.id, 'ID da rota');
+    if (!idCheck.ok) {
+      return res.status(400).json({ error: idCheck.error });
+    }
+    const id = idCheck.value;
+
     const existing = await db.get('SELECT * FROM routes WHERE id = ?', [id]);
     if (!existing) {
       return res.status(404).json({ error: 'Rota não encontrada.' });
     }
 
-    const body = req.body || {};
+    const validated = validateBody(updateRouteSchema, req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
+    }
+
+    const body = validated.data;
     await db.run(
       `UPDATE routes SET
         name = ?, scheduled_date = ?, driver_id = ?, status = ?, notes = ?, updated_at = datetime('now')
        WHERE id = ?`,
       [
-        String(body.name ?? existing.name).trim(),
-        String(body.scheduled_date ?? existing.scheduled_date).trim(),
-        body.driver_id !== undefined ? (body.driver_id ? Number(body.driver_id) : null) : existing.driver_id,
-        String(body.status ?? existing.status),
-        String(body.notes ?? existing.notes).trim(),
+        body.name ?? existing.name,
+        body.scheduled_date ?? existing.scheduled_date,
+        body.driver_id !== undefined ? body.driver_id : existing.driver_id,
+        body.status ?? existing.status,
+        body.notes ?? existing.notes,
         id,
       ]
     );
@@ -292,7 +337,11 @@ export function createRoutesApiRouter(db, options = {}) {
   });
 
   router.delete('/:id', async (req, res) => {
-    const id = Number(req.params.id);
+    const idCheck = parsePositiveIntId(req.params.id, 'ID da rota');
+    if (!idCheck.ok) {
+      return res.status(400).json({ error: idCheck.error });
+    }
+    const id = idCheck.value;
     const info = await db.run('DELETE FROM routes WHERE id = ?', [id]);
     if (info.changes === 0) {
       return res.status(404).json({ error: 'Rota não encontrada.' });
@@ -301,8 +350,16 @@ export function createRoutesApiRouter(db, options = {}) {
   });
 
   router.patch('/:routeId/stops/:stopId', async (req, res) => {
-    const routeId = Number(req.params.routeId);
-    const stopId = Number(req.params.stopId);
+    const routeIdCheck = parsePositiveIntId(req.params.routeId, 'ID da rota');
+    if (!routeIdCheck.ok) {
+      return res.status(400).json({ error: routeIdCheck.error });
+    }
+    const stopIdCheck = parsePositiveIntId(req.params.stopId, 'ID da parada');
+    if (!stopIdCheck.ok) {
+      return res.status(400).json({ error: stopIdCheck.error });
+    }
+    const routeId = routeIdCheck.value;
+    const stopId = stopIdCheck.value;
 
     const stop = await db.get('SELECT * FROM route_stops WHERE id = ? AND route_id = ?', [
       stopId,
@@ -312,12 +369,13 @@ export function createRoutesApiRouter(db, options = {}) {
       return res.status(404).json({ error: 'Parada não encontrada nesta rota.' });
     }
 
-    const body = req.body || {};
-    const validStatuses = ['pendente', 'em_rota', 'entregue', 'falha'];
-    const nextStatus = body.status || stop.status;
-    if (!validStatuses.includes(nextStatus)) {
-      return res.status(400).json({ error: 'Status de entrega inválido.' });
+    const validated = validateBody(updateStopSchema, req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
     }
+
+    const body = validated.data;
+    const nextStatus = body.status || stop.status;
 
     const deliveredAt =
       nextStatus === 'entregue'
@@ -328,12 +386,7 @@ export function createRoutesApiRouter(db, options = {}) {
 
     await db.run(
       `UPDATE route_stops SET status = ?, delivery_notes = ?, delivered_at = ? WHERE id = ?`,
-      [
-        nextStatus,
-        String(body.delivery_notes ?? stop.delivery_notes ?? '').trim(),
-        deliveredAt,
-        stopId,
-      ]
+      [nextStatus, body.delivery_notes ?? stop.delivery_notes ?? '', deliveredAt, stopId]
     );
 
     // Sincroniza status automático da rota pai

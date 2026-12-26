@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { lookupCep } from '../services/viacep.js';
 import { NominatimQueue } from '../services/geoQueueAndCache.js';
+import { geocodeRequestSchema, validateBody } from '../validation.js';
 
 const SEED_ADDRESSES = [
   {
@@ -170,14 +171,6 @@ const SEED_DRIVERS = [
 export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
   const router = Router();
 
-  router.get('/health', (_req, res) => {
-    res.json({
-      status: 'ok',
-      storage: db.storageMode || 'unknown',
-      timestamp: new Date().toISOString(),
-    });
-  });
-
   router.get('/dashboard', async (_req, res) => {
     const addrStats = await db.get(
       `SELECT
@@ -251,8 +244,12 @@ export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
   });
 
   router.post('/geocode', async (req, res) => {
+    const validated = validateBody(geocodeRequestSchema, req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
+    }
     try {
-      const result = await geoQueue.resolveStop(req.body || {});
+      const result = await geoQueue.resolveStop(validated.data);
       if (result.lat === null || result.lng === null) {
         return res
           .status(404)
@@ -271,6 +268,12 @@ export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
   });
 
   router.post('/seed', async (_req, res) => {
+    const isProduction = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+    if (isProduction && process.env.ALLOW_SEED !== 'true') {
+      return res.status(403).json({
+        error: 'Endpoint de dados de exemplo desabilitado em produção (defina ALLOW_SEED=true para habilitar).',
+      });
+    }
     const insertAddrSql = `
       INSERT INTO addresses (
         name, phone, cep, street, number, neighborhood, city, state, notes,

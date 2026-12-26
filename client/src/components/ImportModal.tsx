@@ -127,12 +127,12 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
                 <Upload className="h-8 w-8 text-slate-400" />
               )}
               <span className="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Clique para selecionar um arquivo .CSV, .XLSX ou .XLS
+                Clique para selecionar um arquivo .CSV ou .XLSX
               </span>
               <span className="mt-1 text-xs text-slate-500 dark:text-slate-400">Tamanho máximo de 5 MB</span>
               <input
                 type="file"
-                accept=".csv,.xlsx,.xls"
+                accept=".csv,.xlsx"
                 onChange={handleFileChange}
                 className="hidden"
               />

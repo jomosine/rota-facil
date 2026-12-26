@@ -89,9 +89,26 @@ const SCHEMA_SQL = `
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'admin',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   CREATE INDEX IF NOT EXISTS idx_addresses_active ON addresses(active);
   CREATE INDEX IF NOT EXISTS idx_routes_status ON routes(status);
   CREATE INDEX IF NOT EXISTS idx_route_stops_route ON route_stops(route_id, stop_order);
+  CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 `;
 
 function toPlainValue(value) {
@@ -192,10 +209,15 @@ export function createTursoAdapter(client) {
 }
 
 function createSqliteAdapter(rawDb, storageMode) {
-  let txQueue = Promise.resolve();
+  let opQueue = Promise.resolve();
 
-  const adapter = {
-    storageMode,
+  function enqueue(fn) {
+    const task = opQueue.then(() => fn());
+    opQueue = task.catch(() => {});
+    return task;
+  }
+
+  const rawExec = {
     async get(sql, params = []) {
       const row = rawDb.prepare(sql).get(...normalizeParams(params));
       return row ? toPlainSqliteRow(row) : undefined;
@@ -210,19 +232,29 @@ function createSqliteAdapter(rawDb, storageMode) {
         lastInsertRowid: Number(info?.lastInsertRowid ?? 0),
       };
     },
-    async exec(sql) {
-      rawDb.exec(sql);
+  };
+
+  const adapter = {
+    storageMode,
+    get(sql, params = []) {
+      return enqueue(() => rawExec.get(sql, params));
     },
-    async transaction(fn) {
-      const txAdapter = {
-        get: adapter.get,
-        all: adapter.all,
-        run: adapter.run,
-      };
-      const runTx = txQueue.then(async () => {
-        rawDb.exec('BEGIN');
+    all(sql, params = []) {
+      return enqueue(() => rawExec.all(sql, params));
+    },
+    run(sql, params = []) {
+      return enqueue(() => rawExec.run(sql, params));
+    },
+    exec(sql) {
+      return enqueue(() => {
+        rawDb.exec(sql);
+      });
+    },
+    transaction(fn) {
+      return enqueue(async () => {
+        rawDb.exec('BEGIN IMMEDIATE');
         try {
-          const result = await fn(txAdapter);
+          const result = await fn(rawExec);
           rawDb.exec('COMMIT');
           return result;
         } catch (err) {
@@ -234,11 +266,11 @@ function createSqliteAdapter(rawDb, storageMode) {
           throw err;
         }
       });
-      txQueue = runTx.catch(() => {});
-      return runTx;
     },
-    async close() {
-      rawDb.close();
+    close() {
+      return enqueue(() => {
+        rawDb.close();
+      });
     },
   };
 

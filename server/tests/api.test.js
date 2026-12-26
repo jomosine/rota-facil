@@ -54,9 +54,9 @@ describe('Algoritmos de Roteirização', () => {
 });
 
 describe('Importador de Planilhas', () => {
-  it('parseSpreadsheetBuffer lê CSV brasileiro com separador ponto-e-vírgula e acentos', () => {
+  it('parseSpreadsheetBuffer lê CSV brasileiro com separador ponto-e-vírgula, aspas e acentos', async () => {
     const csv = getCsvTemplate();
-    const result = parseSpreadsheetBuffer(Buffer.from(csv, 'utf8'), 'modelo_enderecos.csv');
+    const result = await parseSpreadsheetBuffer(Buffer.from(csv, 'utf8'), 'modelo_enderecos.csv');
     assert.equal(result.totalRows, 2);
     assert.equal(result.valid.length, 2);
     assert.equal(result.invalid.length, 0);
@@ -64,16 +64,27 @@ describe('Importador de Planilhas', () => {
     assert.equal(result.valid[0].city, 'São Paulo');
     assert.equal(result.valid[0].state, 'SP');
   });
+
+  it('parseSpreadsheetBuffer rejeita formato legado .xls por segurança', async () => {
+    await assert.rejects(
+      () => parseSpreadsheetBuffer(Buffer.from('fake-xls'), 'antigo.xls'),
+      /\.xls/i
+    );
+  });
 });
 
-describe('API HTTP e SQLite', () => {
+describe('API HTTP, Autenticação, CORS, Validação Zod e SQLite', () => {
   let server;
   let baseUrl;
   let db;
+  let authCookie = '';
 
   before(async () => {
     db = await createDatabase(':memory:');
-    const app = createApp(db, { useExternalOsrm: false });
+    const app = createApp(db, {
+      useExternalOsrm: false,
+      corsOrigins: ['http://localhost:5173'],
+    });
     server = http.createServer(app);
     await new Promise((resolve) => {
       server.listen(0, '127.0.0.1', () => {
@@ -89,20 +100,135 @@ describe('API HTTP e SQLite', () => {
     await db.close();
   });
 
-  async function apiJson(path, options) {
+  async function apiJson(path, options = {}) {
+    const { skipAuth = false, headers: customHeaders = {}, ...rest } = options;
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(!skipAuth && authCookie ? { Cookie: authCookie } : {}),
+      ...customHeaders,
+    };
     const res = await fetch(`${baseUrl}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
-      ...options,
+      headers,
+      ...rest,
     });
-    const body = await res.json();
-    return { status: res.status, body };
+    const body = await res.json().catch(() => ({}));
+    return { status: res.status, body, headers: res.headers };
   }
 
-  it('GET /api/health responde ok', async () => {
-    const { status, body } = await apiJson('/api/health');
+  it('GET /api/health responde ok sem autenticação', async () => {
+    const { status, body } = await apiJson('/api/health', { skipAuth: true });
     assert.equal(status, 200);
     assert.equal(body.status, 'ok');
     assert.equal(body.storage, 'memory');
+    assert.equal(body.authRequired, true);
+  });
+
+  it('Bloqueia rotas protegidas sem autenticação e aplica CORS restrito', async () => {
+    const unauth = await apiJson('/api/addresses', { skipAuth: true });
+    assert.equal(unauth.status, 401);
+
+    const blockedCors = await apiJson('/api/health', {
+      skipAuth: true,
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(blockedCors.status, 403);
+
+    const allowedCors = await apiJson('/api/health', {
+      skipAuth: true,
+      headers: { Origin: 'http://localhost:5173' },
+    });
+    assert.equal(allowedCors.status, 200);
+    assert.equal(allowedCors.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    assert.equal(allowedCors.headers.get('access-control-allow-credentials'), 'true');
+  });
+
+  it('Fluxo de primeiro acesso (setup), login e bloqueio de segundo setup funciona', async () => {
+    const meBefore = await apiJson('/api/auth/me', { skipAuth: true });
+    assert.equal(meBefore.status, 200);
+    assert.equal(meBefore.body.authenticated, false);
+    assert.equal(meBefore.body.setupRequired, true);
+
+    const weakSetup = await apiJson('/api/auth/setup', {
+      skipAuth: true,
+      method: 'POST',
+      body: JSON.stringify({ name: 'Admin', email: 'admin@rota.com', password: '123' }),
+    });
+    assert.equal(weakSetup.status, 400);
+
+    const setup = await apiJson('/api/auth/setup', {
+      skipAuth: true,
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Admin Rota',
+        email: 'admin@rota.com',
+        password: 'SenhaForte123',
+      }),
+    });
+    assert.equal(setup.status, 201);
+    assert.equal(setup.body.user.email, 'admin@rota.com');
+    const setCookie = setup.headers.get('set-cookie') || '';
+    assert.ok(setCookie.includes('rotafacil_session='));
+    assert.ok(setCookie.includes('HttpOnly'));
+    authCookie = setCookie.split(';')[0];
+
+    const secondSetup = await apiJson('/api/auth/setup', {
+      skipAuth: true,
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Outro Admin',
+        email: 'outro@rota.com',
+        password: 'SenhaForte123',
+      }),
+    });
+    assert.equal(secondSetup.status, 409);
+
+    const wrongLogin = await apiJson('/api/auth/login', {
+      skipAuth: true,
+      method: 'POST',
+      body: JSON.stringify({ email: 'admin@rota.com', password: 'errada' }),
+    });
+    assert.equal(wrongLogin.status, 401);
+
+    const okLogin = await apiJson('/api/auth/login', {
+      skipAuth: true,
+      method: 'POST',
+      body: JSON.stringify({ email: 'admin@rota.com', password: 'SenhaForte123' }),
+    });
+    assert.equal(okLogin.status, 200);
+    assert.equal(okLogin.body.user.email, 'admin@rota.com');
+    authCookie = (okLogin.headers.get('set-cookie') || '').split(';')[0];
+
+    const meAfter = await apiJson('/api/auth/me');
+    assert.equal(meAfter.body.authenticated, true);
+    assert.equal(meAfter.body.setupRequired, false);
+  });
+
+  it('Validação Zod rejeita IDs inválidos, coordenadas inválidas e status de rota inválido', async () => {
+    const badId = await apiJson('/api/addresses/abc', { method: 'DELETE' });
+    assert.equal(badId.status, 400);
+
+    const badRouteId = await apiJson('/api/routes/-5');
+    assert.equal(badRouteId.status, 400);
+
+    const badCoord = await apiJson('/api/addresses', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Invalido',
+        street: 'Rua X',
+        city: 'SP',
+        state: 'SP',
+        lat: 999,
+        lng: -46.6,
+        autoGeocode: false,
+      }),
+    });
+    assert.equal(badCoord.status, 400);
+
+    const badDriverColor = await apiJson('/api/drivers', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Motora', color: 'azul-invalido' }),
+    });
+    assert.equal(badDriverColor.status, 400);
   });
 
   it('POST /api/seed popula dados de exemplo de forma idempotente', async () => {
@@ -224,6 +350,40 @@ describe('API HTTP e SQLite', () => {
     const finalDetail = await apiJson(`/api/routes/${routeId}`);
     assert.equal(finalDetail.body.status, 'concluida');
     assert.ok(finalDetail.body.stops.every((s) => s.status === 'entregue' && s.delivered_at));
+
+    // Valida que PATCH /api/routes/:id rejeita status inválido
+    const invalidRouteStatus = await apiJson(`/api/routes/${routeId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'status_inexistente' }),
+    });
+    assert.equal(invalidRouteStatus.status, 400);
+  });
+
+  it('Concorrência no SQLite local serializa escrita externa durante transação com rollback', async () => {
+    const txPromise = db.transaction(async (tx) => {
+      await tx.run(
+        'INSERT INTO drivers (name, vehicle_type, max_stops, color) VALUES (?, ?, ?, ?)',
+        ['Tx Rollback Driver', 'Moto', 10, '#111111']
+      );
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      throw new Error('rollback intencional');
+    });
+
+    const concurrentWrite = db.run(
+      'INSERT INTO drivers (name, vehicle_type, max_stops, color) VALUES (?, ?, ?, ?)',
+      ['Concurrent Outside Driver', 'Carro', 20, '#222222']
+    );
+
+    await assert.rejects(() => txPromise, /rollback intencional/);
+    const writeRes = await concurrentWrite;
+    assert.equal(writeRes.changes, 1);
+
+    const rolledBack = await db.get('SELECT * FROM drivers WHERE name = ?', ['Tx Rollback Driver']);
+    const persisted = await db.get('SELECT * FROM drivers WHERE name = ?', [
+      'Concurrent Outside Driver',
+    ]);
+    assert.equal(rolledBack, undefined);
+    assert.ok(persisted);
   });
 });
 

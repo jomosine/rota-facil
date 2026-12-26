@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { readSheet } from 'read-excel-file/node';
 
 function normalizeHeaderKey(raw) {
   return String(raw || '')
@@ -61,10 +61,11 @@ const COLUMN_MAP = {
   isdepot: 'is_depot',
 };
 
-function parseCoord(value) {
+function parseCoord(value, min, max) {
   if (value === undefined || value === null || String(value).trim() === '') return null;
   const normalized = Number(String(value).trim().replace(',', '.'));
-  return Number.isFinite(normalized) ? normalized : null;
+  if (!Number.isFinite(normalized) || normalized < min || normalized > max) return null;
+  return normalized;
 }
 
 function parseBoolFlag(value) {
@@ -74,9 +75,88 @@ function parseBoolFlag(value) {
   return ['1', 'sim', 's', 'true', 'yes', 'y', 'deposito'].includes(str) ? 1 : 0;
 }
 
-export function parseSpreadsheetBuffer(buffer, filename = 'upload.csv') {
+function parseCsvRows(text, delimiter) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+
+  return rows.filter((r) => r.some((cell) => String(cell ?? '').trim() !== ''));
+}
+
+function matrixToObjects(matrix) {
+  if (!Array.isArray(matrix) || matrix.length === 0) {
+    throw new Error('Planilha vazia ou sem abas legíveis.');
+  }
+
+  const headers = matrix[0].map((cell, idx) => {
+    const val = String(cell ?? '').trim();
+    return val || `col_${idx}`;
+  });
+
+  const objects = [];
+  for (let i = 1; i < matrix.length; i++) {
+    const cells = matrix[i];
+    if (!Array.isArray(cells) || !cells.some((c) => c !== null && c !== undefined && String(c).trim() !== '')) {
+      continue;
+    }
+    const obj = {};
+    for (let j = 0; j < headers.length; j++) {
+      const val = cells[j];
+      obj[headers[j]] = val === null || val === undefined ? '' : val;
+    }
+    objects.push(obj);
+  }
+
+  return objects;
+}
+
+export async function parseSpreadsheetBuffer(buffer, filename = 'upload.csv') {
   const ext = String(filename || '').toLowerCase().split('.').pop();
-  let workbook;
+  let rawRows = [];
 
   if (ext === 'csv' || ext === 'txt') {
     let text = buffer.toString('utf8');
@@ -88,18 +168,18 @@ export function parseSpreadsheetBuffer(buffer, filename = 'upload.csv') {
     const semiCount = (firstLine.match(/;/g) || []).length;
     const commaCount = (firstLine.match(/,/g) || []).length;
     const delimiter = semiCount >= commaCount ? ';' : ',';
-    workbook = XLSX.read(text, { type: 'string', FS: delimiter, raw: false });
+    const matrix = parseCsvRows(text, delimiter);
+    rawRows = matrixToObjects(matrix);
+  } else if (ext === 'xlsx') {
+    const matrix = await readSheet(buffer);
+    rawRows = matrixToObjects(matrix);
+  } else if (ext === 'xls') {
+    throw new Error(
+      'Formato legado .xls não é mais suportado por segurança. Salve a planilha como .xlsx ou .csv e tente novamente.'
+    );
   } else {
-    workbook = XLSX.read(buffer, { type: 'buffer', raw: false });
+    throw new Error('Formato de arquivo não suportado. Envie um arquivo .csv ou .xlsx.');
   }
-
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) {
-    throw new Error('Planilha vazia ou sem abas legíveis.');
-  }
-
-  const sheet = workbook.Sheets[firstSheetName];
-  const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
 
   const valid = [];
   const invalid = [];
@@ -127,8 +207,10 @@ export function parseSpreadsheetBuffer(buffer, filename = 'upload.csv') {
       const field = COLUMN_MAP[normalizeHeaderKey(key)];
       if (!field) continue;
 
-      if (field === 'lat' || field === 'lng') {
-        mapped[field] = parseCoord(val);
+      if (field === 'lat') {
+        mapped.lat = parseCoord(val, -90, 90);
+      } else if (field === 'lng') {
+        mapped.lng = parseCoord(val, -180, 180);
       } else if (field === 'is_depot') {
         mapped[field] = parseBoolFlag(val);
       } else {

@@ -3,6 +3,20 @@ export type GeocodeStatus = 'ok' | 'manual' | 'pending' | 'failed';
 export type RouteStatus = 'planejada' | 'em_rota' | 'concluida' | 'cancelada';
 export type StopStatus = 'pendente' | 'em_rota' | 'entregue' | 'falha';
 
+export interface AuthUser {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+}
+
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  authRequired: boolean;
+  setupRequired: boolean;
+  user: AuthUser | null;
+}
+
 export interface Address {
   id: number;
   name: string;
