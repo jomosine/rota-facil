@@ -35,10 +35,15 @@ export function buildCacheKey({
   ].join('|');
 }
 
+function toGeoStatus(precisionType) {
+  return precisionType === 'exact' || precisionType === 'manual' ? 'geocoded' : 'fallback';
+}
+
 export class NominatimQueue {
-  constructor(db, minIntervalMs = 1100) {
+  constructor(db, minIntervalMs = 1100, options = {}) {
     this.db = db;
     this.minIntervalMs = minIntervalMs;
+    this.fetcher = options.fetch || globalThis.fetch;
     this.lastRequestAt = 0;
     this.queue = Promise.resolve();
   }
@@ -74,43 +79,114 @@ export class NominatimQueue {
     );
   }
 
-  async waitTurn() {
+  async enqueueNominatim(fn) {
     const run = this.queue.then(async () => {
       const now = Date.now();
       const elapsed = now - this.lastRequestAt;
-      if (elapsed < this.minIntervalMs) {
+      if (this.lastRequestAt > 0 && elapsed < this.minIntervalMs) {
         await sleep(this.minIntervalMs - elapsed);
       }
       this.lastRequestAt = Date.now();
+      return fn();
     });
     this.queue = run.catch(() => {});
-    await run;
+    return run;
   }
 
-  async searchNominatim(query) {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1&countrycodes=br`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 9000);
-    try {
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          'Accept-Language': 'pt-BR,pt;q=0.9',
-          'User-Agent': 'RotaFacil-MotaNeto/1.0',
-        },
+  async searchNominatim(paramsOrQuery) {
+    const params =
+      typeof paramsOrQuery === 'string' ? { q: paramsOrQuery } : { ...(paramsOrQuery || {}) };
+
+    const search = new URLSearchParams({
+      format: 'jsonv2',
+      limit: '1',
+      countrycodes: 'br',
+      ...params,
+    });
+    const url = `https://nominatim.openstreetmap.org/search?${search.toString()}`;
+
+    return this.enqueueNominatim(async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 9000);
+      try {
+        const res = await this.fetcher(url, {
+          signal: controller.signal,
+          headers: {
+            'Accept-Language': 'pt-BR,pt;q=0.9',
+            'User-Agent': 'RotaFacil-MotaNeto/1.0',
+          },
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!Array.isArray(data) || data.length === 0) return null;
+        const lat = parseFloat(data[0].lat);
+        const lng = parseFloat(data[0].lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        return { lat, lng, displayName: data[0].display_name || '' };
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    });
+  }
+
+  buildAttempts({ address, number, neighborhood, city, uf, cleanCep }) {
+    const attempts = [];
+    const seen = new Set();
+
+    const addAttempt = (precision_type, params) => {
+      const signature = new URLSearchParams(params).toString();
+      if (!signature || seen.has(signature)) return;
+      seen.add(signature);
+      attempts.push({ precision_type, params });
+    };
+
+    if (address && city && uf) {
+      const streetWithNumber = [address, number].filter(Boolean).join(' ');
+      addAttempt('exact', {
+        street: streetWithNumber,
+        city,
+        state: uf,
+        ...(cleanCep.length === 8 ? { postalcode: cleanCep } : {}),
       });
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (!Array.isArray(data) || data.length === 0) return null;
-      const lat = parseFloat(data[0].lat);
-      const lng = parseFloat(data[0].lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-      return { lat, lng };
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timeoutId);
+
+      const fullFreeText = [
+        [address, number].filter(Boolean).join(', '),
+        neighborhood,
+        city,
+        uf,
+        cleanCep,
+        'Brasil',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      addAttempt('exact', { q: fullFreeText });
+
+      if (number) {
+        const noNumberText = [address, neighborhood, city, uf, 'Brasil'].filter(Boolean).join(', ');
+        addAttempt('street_approx', { q: noNumberText });
+      }
+    } else {
+      const fullQuery = [address, number, neighborhood, city, uf, cleanCep, 'Brasil']
+        .filter(Boolean)
+        .join(', ');
+      if (fullQuery && fullQuery !== 'Brasil') {
+        addAttempt('exact', { q: fullQuery });
+      }
     }
+
+    if (cleanCep.length === 8) {
+      const cepQuery = [cleanCep, city, uf, 'Brasil'].filter(Boolean).join(', ');
+      addAttempt('cep', { q: cepQuery });
+    }
+
+    if (neighborhood && city) {
+      const broadQuery = [neighborhood, city, uf, 'Brasil'].filter(Boolean).join(', ');
+      addAttempt('fallback', { q: broadQuery });
+    }
+
+    return attempts;
   }
 
   async resolveStop(stop) {
@@ -137,21 +213,17 @@ export class NominatimQueue {
         lat: cached.lat,
         lng: cached.lng,
         precision_type: cached.precision_type,
-        status_geo:
-          cached.precision_type === 'exact' || cached.precision_type === 'manual'
-            ? 'geocoded'
-            : 'fallback',
+        status_geo: toGeoStatus(cached.precision_type),
         fromCache: true,
       };
     }
 
-    await this.waitTurn();
-
+    // Enriquece via ViaCEP antes de entrar na fila do Nominatim
     if (cleanCep.length === 8 && (!address || !city)) {
       const viaController = new AbortController();
       const viaTimeout = setTimeout(() => viaController.abort(), 6000);
       try {
-        const viaRes = await fetch(`https://viacep.com.br/ws/${cleanCep}/json/`, {
+        const viaRes = await this.fetcher(`https://viacep.com.br/ws/${cleanCep}/json/`, {
           signal: viaController.signal,
         });
         if (viaRes.ok) {
@@ -179,43 +251,30 @@ export class NominatimQueue {
           lat: enrichedCached.lat,
           lng: enrichedCached.lng,
           precision_type: enrichedCached.precision_type,
-          status_geo:
-            enrichedCached.precision_type === 'exact' || enrichedCached.precision_type === 'manual'
-              ? 'geocoded'
-              : 'fallback',
+          status_geo: toGeoStatus(enrichedCached.precision_type),
           fromCache: true,
         };
       }
     }
 
-    const fullQuery = [address, number, neighborhood, city, uf, cleanCep, 'Brasil']
-      .filter(Boolean)
-      .join(', ');
-
-    if (fullQuery && fullQuery !== 'Brasil') {
-      const exactHit = await this.searchNominatim(fullQuery);
-      if (exactHit) {
-        const found = { ...exactHit, precision_type: 'exact' };
+    const attempts = this.buildAttempts({ address, number, neighborhood, city, uf, cleanCep });
+    for (const attempt of attempts) {
+      const hit = await this.searchNominatim(attempt.params);
+      if (hit) {
+        const found = {
+          lat: hit.lat,
+          lng: hit.lng,
+          precision_type: attempt.precision_type,
+        };
         await this.saveToCache(cacheKey, enrichedStop, found);
         if (enrichedCacheKey !== cacheKey) {
           await this.saveToCache(enrichedCacheKey, enrichedStop, found);
         }
-        return { ...found, status_geo: 'geocoded', fromCache: false };
-      }
-    }
-
-    if (neighborhood && city) {
-      await sleep(this.minIntervalMs);
-      this.lastRequestAt = Date.now();
-      const broadQuery = [neighborhood, city, uf, 'Brasil'].filter(Boolean).join(', ');
-      const fbHit = await this.searchNominatim(broadQuery);
-      if (fbHit) {
-        const approx = { ...fbHit, precision_type: 'fallback' };
-        await this.saveToCache(cacheKey, enrichedStop, approx);
-        if (enrichedCacheKey !== cacheKey) {
-          await this.saveToCache(enrichedCacheKey, enrichedStop, approx);
-        }
-        return { ...approx, status_geo: 'fallback', fromCache: false };
+        return {
+          ...found,
+          status_geo: toGeoStatus(attempt.precision_type),
+          fromCache: false,
+        };
       }
     }
 

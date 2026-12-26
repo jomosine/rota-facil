@@ -221,23 +221,69 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     const street = body.street ?? existing.street;
     const city = body.city ?? existing.city;
     const state = body.state ?? existing.state;
+    const nextCep = body.cep ?? existing.cep;
+    const nextNumber = body.number ?? existing.number;
+    const nextNeighborhood = body.neighborhood ?? existing.neighborhood;
 
     if (!name || !street || !city || !state) {
       return res.status(400).json({ error: 'Nome, rua, cidade e UF são obrigatórios.' });
     }
 
+    const oldLocationKey = buildCacheKey(existing);
+    const newLocationKey = buildCacheKey({
+      cep: nextCep,
+      street,
+      number: nextNumber,
+      neighborhood: nextNeighborhood,
+      city,
+      state,
+    });
+    const locationChanged = oldLocationKey !== newLocationKey;
+
     let lat = body.lat !== undefined ? body.lat : existing.lat;
     let lng = body.lng !== undefined ? body.lng : existing.lng;
     let geocodeStatus = body.geocode_status ?? existing.geocode_status;
 
-    if (lat !== null && lng !== null) {
+    const coordsExplicitlyChanged =
+      body.lat !== undefined &&
+      body.lng !== undefined &&
+      body.lat !== null &&
+      body.lng !== null &&
+      (body.lat !== existing.lat || body.lng !== existing.lng);
+    const isManualPin = body.geocode_status === 'manual' && lat !== null && lng !== null;
+
+    if (locationChanged && !coordsExplicitlyChanged && !isManualPin) {
+      if (body.autoGeocode !== false) {
+        const geo = await geoQueue.resolveStop({
+          street,
+          number: nextNumber,
+          neighborhood: nextNeighborhood,
+          city,
+          state,
+          cep: nextCep,
+        });
+        if (geo.lat !== null && geo.lng !== null) {
+          lat = geo.lat;
+          lng = geo.lng;
+          geocodeStatus = 'ok';
+        } else {
+          lat = null;
+          lng = null;
+          geocodeStatus = 'failed';
+        }
+      } else {
+        lat = null;
+        lng = null;
+        geocodeStatus = 'pending';
+      }
+    } else if (lat !== null && lng !== null) {
       if (body.geocode_status === 'manual') {
         geocodeStatus = 'manual';
         const stopForCache = {
-          cep: body.cep ?? existing.cep,
+          cep: nextCep,
           street,
-          number: body.number ?? existing.number,
-          neighborhood: body.neighborhood ?? existing.neighborhood,
+          number: nextNumber,
+          neighborhood: nextNeighborhood,
           city,
           state,
         };
@@ -252,11 +298,11 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     } else if (body.autoGeocode === true) {
       const geo = await geoQueue.resolveStop({
         street,
-        number: body.number ?? existing.number,
-        neighborhood: body.neighborhood ?? existing.neighborhood,
+        number: nextNumber,
+        neighborhood: nextNeighborhood,
         city,
         state,
-        cep: body.cep ?? existing.cep,
+        cep: nextCep,
       });
       if (geo.lat !== null && geo.lng !== null) {
         lat = geo.lat;
@@ -279,11 +325,11 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
         name,
         body.phone ?? existing.phone,
         body.email ?? existing.email,
-        body.cep ?? existing.cep,
+        nextCep,
         street,
-        body.number ?? existing.number,
+        nextNumber,
         body.complement ?? existing.complement,
-        body.neighborhood ?? existing.neighborhood,
+        nextNeighborhood,
         city,
         state,
         body.notes ?? existing.notes,
