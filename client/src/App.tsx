@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, UNAUTHORIZED_EVENT } from './api';
 import { AuthScreen } from './components/AuthScreen';
+import { Magnet } from './components/Magnet';
 import { ToastProvider } from './components/Toast';
 import type { AuthSessionResponse, AuthUser, NavTab } from './types';
 import { useAppRouter } from './utils/router';
@@ -164,16 +165,18 @@ export default function App() {
               onClick={() => navigateTo('dashboard')}
               className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
             >
-              <div
-                className="shrink-0 rounded-xl p-[1.5px] shadow-sm"
-                style={{
-                  background: 'linear-gradient(135deg, #009c3b 0%, #ffdf00 58%, #0041b8 100%)',
-                }}
-              >
-                <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-[#051024] text-xs font-extrabold tracking-tight text-white">
-                  MN
+              <Magnet padding={40} magnetStrength={4} maxOffset={6} tilt={6}>
+                <div
+                  className="shrink-0 rounded-xl p-[1.5px] shadow-sm"
+                  style={{
+                    background: 'linear-gradient(135deg, #009c3b 0%, #ffdf00 58%, #0041b8 100%)',
+                  }}
+                >
+                  <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-[#051024] text-xs font-extrabold tracking-tight text-white">
+                    MN
+                  </div>
                 </div>
-              </div>
+              </Magnet>
               <div className="min-w-0">
                 <div className="truncate text-sm font-bold leading-tight tracking-tight text-white">
                   Mota Neto Sistemas Inteligentes

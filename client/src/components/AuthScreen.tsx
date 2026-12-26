@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Loader2, Lock, Mail, Moon, ShieldCheck, Sun, User } from 'lucide-react';
 import { api } from '../api';
 import type { AuthUser } from '../types';
+import { Magnet } from './Magnet';
 
 interface AuthScreenProps {
   setupRequired: boolean;
@@ -202,14 +203,25 @@ export function AuthScreen({
               </div>
             )}
 
-            <button
-              type="submit"
+            <Magnet
+              padding={40}
+              magnetStrength={6}
+              maxOffset={8}
+              scale={1.015}
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-br-green px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark disabled:opacity-60 transition-colors cursor-pointer"
+              wrapperClassName="w-full"
+              innerClassName="w-full"
+              style={{ display: 'block' }}
             >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              {setupRequired ? 'Criar Conta e Entrar' : 'Entrar'}
-            </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-br-green px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                {setupRequired ? 'Criar Conta e Entrar' : 'Entrar'}
+              </button>
+            </Magnet>
           </form>
         </div>
       </div>

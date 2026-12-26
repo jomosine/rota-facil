@@ -13,6 +13,7 @@ import {
 import { api } from '../api';
 import { AddressModal } from '../components/AddressModal';
 import { ImportModal } from '../components/ImportModal';
+import { Magnet } from '../components/Magnet';
 import { TableSkeleton } from '../components/Skeleton';
 import { useToast } from '../components/Toast';
 import type { Address } from '../types';
@@ -126,17 +127,19 @@ export function AddressesPage() {
             <FileSpreadsheet className="h-4 w-4" />
             Importar Planilha
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setModalOpen(true);
-            }}
-            className="inline-flex items-center gap-2 rounded-xl bg-br-green px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark"
-          >
-            <Plus className="h-4 w-4" />
-            Novo Endereço
-          </button>
+          <Magnet padding={50} magnetStrength={4} maxOffset={10} scale={1.02}>
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setModalOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-xl bg-br-green px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Novo Endereço
+            </button>
+          </Magnet>
         </div>
       </div>
 

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { AnimatedNumber } from '../components/AnimatedNumber';
+import { Magnet } from '../components/Magnet';
 import { DashboardSkeleton } from '../components/Skeleton';
 import { useToast } from '../components/Toast';
 import type { DashboardStats, NavTab } from '../types';
@@ -109,15 +110,17 @@ export function DashboardPage({ onNavigate, onOpenRouteDetail }: DashboardPagePr
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('planner')}
-          className="group relative overflow-hidden cursor-pointer inline-flex items-center gap-2 rounded-xl bg-br-green px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all duration-300 ease-out hover:-translate-y-0.5 hover:bg-br-green-dark hover:shadow-lg hover:shadow-emerald-500/30 active:translate-y-0 active:scale-[0.98]"
-        >
-          <span aria-hidden="true" className="btn-sheen" />
-          <Navigation className="relative h-4 w-4 transition-transform duration-300 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:rotate-12 group-hover:scale-110" />
-          <span className="relative">Traçar Nova Rota</span>
-        </button>
+        <Magnet padding={60} magnetStrength={3.5} maxOffset={12} scale={1.02}>
+          <button
+            type="button"
+            onClick={() => onNavigate('planner')}
+            className="group relative overflow-hidden cursor-pointer inline-flex items-center gap-2 rounded-xl bg-br-green px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all duration-300 ease-out hover:-translate-y-0.5 hover:bg-br-green-dark hover:shadow-lg hover:shadow-emerald-500/30 active:translate-y-0 active:scale-[0.98]"
+          >
+            <span aria-hidden="true" className="btn-sheen" />
+            <Navigation className="relative h-4 w-4 transition-transform duration-300 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:rotate-12 group-hover:scale-110" />
+            <span className="relative">Traçar Nova Rota</span>
+          </button>
+        </Magnet>
       </div>
 
       {isEmpty && (
@@ -137,27 +140,31 @@ export function DashboardPage({ onNavigate, onOpenRouteDetail }: DashboardPagePr
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => void handleSeedSampleData()}
-                disabled={seeding}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 dark:border-br-navy-border bg-white dark:bg-br-navy px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 shadow-xs hover:bg-slate-50 dark:hover:bg-white/10 disabled:opacity-60 cursor-pointer transition-colors"
-              >
-                {seeding ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-br-green" />
-                ) : (
-                  <Database className="h-4 w-4 text-br-blue dark:text-br-yellow" />
-                )}
-                {seeding ? 'Carregando...' : 'Carregar Dados de Exemplo'}
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('addresses')}
-                className="inline-flex items-center gap-2 rounded-xl bg-br-green px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark cursor-pointer transition-colors"
-              >
-                <MapPin className="h-4 w-4" />
-                Cadastrar Endereços
-              </button>
+              <Magnet padding={44} magnetStrength={4} maxOffset={9} disabled={seeding}>
+                <button
+                  type="button"
+                  onClick={() => void handleSeedSampleData()}
+                  disabled={seeding}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 dark:border-br-navy-border bg-white dark:bg-br-navy px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 shadow-xs hover:bg-slate-50 dark:hover:bg-white/10 disabled:opacity-60 cursor-pointer transition-colors"
+                >
+                  {seeding ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-br-green" />
+                  ) : (
+                    <Database className="h-4 w-4 text-br-blue dark:text-br-yellow" />
+                  )}
+                  {seeding ? 'Carregando...' : 'Carregar Dados de Exemplo'}
+                </button>
+              </Magnet>
+              <Magnet padding={48} magnetStrength={3.5} maxOffset={10} scale={1.02}>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('addresses')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-br-green px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark cursor-pointer transition-colors"
+                >
+                  <MapPin className="h-4 w-4" />
+                  Cadastrar Endereços
+                </button>
+              </Magnet>
             </div>
           </div>
         </div>
