@@ -1,5 +1,7 @@
 import type {
   Address,
+  AuthSessionResponse,
+  AuthUser,
   DashboardStats,
   Driver,
   ImportPreviewResult,
@@ -15,9 +17,12 @@ const API_BASE = (
   (import.meta as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL || ''
 ).replace(/\/+$/, '');
 
+export const UNAUTHORIZED_EVENT = 'rotafacil:unauthorized';
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const isFormData = options?.body instanceof FormData;
   const res = await fetch(`${API_BASE}${url}`, {
+    credentials: 'include',
     ...options,
     headers: {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -27,12 +32,31 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && !url.startsWith('/api/auth/')) {
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+    }
     throw new Error(data.error || `Erro na requisição (${res.status})`);
   }
   return data as T;
 }
 
 export const api = {
+  getAuthMe: () => request<AuthSessionResponse>('/api/auth/me'),
+  setupAdmin: (payload: { name: string; email: string; password: string }) =>
+    request<{ user: AuthUser }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  login: (payload: { email: string; password: string }) =>
+    request<{ user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  logout: () =>
+    request<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+    }),
+
   getDashboard: () => request<DashboardStats>('/api/dashboard'),
   seedSampleData: () =>
     request<{ message: string; insertedAddresses: number; insertedDrivers: number }>('/api/seed', {

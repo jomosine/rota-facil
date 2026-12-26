@@ -2,17 +2,19 @@ import { Router } from 'express';
 import multer from 'multer';
 import { buildCacheKey, NominatimQueue } from '../services/geoQueueAndCache.js';
 import { getCsvTemplate, parseSpreadsheetBuffer } from '../services/importer.js';
+import {
+  addressCreateSchema,
+  addressUpdateSchema,
+  GEOCODE_STATUS_VALUES,
+  importConfirmSchema,
+  parsePositiveIntId,
+  validateBody,
+} from '../validation.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
 });
-
-function toNullableNumber(val) {
-  if (val === undefined || val === null || val === '') return null;
-  const num = Number(val);
-  return Number.isFinite(num) ? num : null;
-}
 
 export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
   const router = Router();
@@ -24,12 +26,12 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     res.send(csv);
   });
 
-  router.post('/import/preview', upload.single('file'), (req, res) => {
+  router.post('/import/preview', upload.single('file'), async (req, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
       }
-      const parsed = parseSpreadsheetBuffer(req.file.buffer, req.file.originalname);
+      const parsed = await parseSpreadsheetBuffer(req.file.buffer, req.file.originalname);
       return res.json(parsed);
     } catch (err) {
       return res.status(400).json({ error: err.message || 'Erro ao ler a planilha.' });
@@ -37,11 +39,12 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
   });
 
   router.post('/import/confirm', async (req, res) => {
-    const items = Array.isArray(req.body?.items) ? req.body.items : [];
-    if (items.length === 0) {
-      return res.status(400).json({ error: 'Nenhum endereço válido para importar.' });
+    const validated = validateBody(importConfirmSchema, req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
     }
 
+    const { items } = validated.data;
     const insertSql = `
       INSERT INTO addresses (
         name, phone, email, cep, street, number, complement, neighborhood,
@@ -53,21 +56,21 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
       const inserted = await db.transaction(async (tx) => {
         const rows = [];
         for (const item of items) {
-          const lat = toNullableNumber(item.lat);
-          const lng = toNullableNumber(item.lng);
+          const lat = item.lat ?? null;
+          const lng = item.lng ?? null;
           const hasCoords = lat !== null && lng !== null;
           const result = await tx.run(insertSql, [
-            String(item.name || '').trim(),
-            String(item.phone || '').trim(),
-            String(item.email || '').trim(),
-            String(item.cep || '').trim(),
-            String(item.street || '').trim(),
-            String(item.number || '').trim(),
-            String(item.complement || '').trim(),
-            String(item.neighborhood || '').trim(),
-            String(item.city || '').trim(),
-            String(item.state || '').trim().toUpperCase().slice(0, 2),
-            String(item.notes || '').trim(),
+            item.name,
+            item.phone,
+            item.email,
+            item.cep,
+            item.street,
+            item.number,
+            item.complement,
+            item.neighborhood,
+            item.city,
+            item.state,
+            item.notes,
             lat,
             lng,
             hasCoords ? item.geocode_status || 'ok' : 'pending',
@@ -107,8 +110,12 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     }
 
     if (geocode_status) {
+      const statusStr = String(geocode_status);
+      if (!GEOCODE_STATUS_VALUES.includes(statusStr)) {
+        return res.status(400).json({ error: 'Filtro geocode_status inválido.' });
+      }
       conditions.push('geocode_status = ?');
-      params.push(String(geocode_status));
+      params.push(statusStr);
     }
 
     const sql = `SELECT * FROM addresses WHERE ${conditions.join(' AND ')} ORDER BY is_depot DESC, name ASC`;
@@ -117,18 +124,14 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
   });
 
   router.post('/', async (req, res) => {
-    const body = req.body || {};
-    const name = String(body.name || '').trim();
-    const street = String(body.street || '').trim();
-    const city = String(body.city || '').trim();
-    const state = String(body.state || '').trim().toUpperCase().slice(0, 2);
-
-    if (!name || !street || !city || !state) {
-      return res.status(400).json({ error: 'Nome, rua, cidade e UF são obrigatórios.' });
+    const validated = validateBody(addressCreateSchema, req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
     }
 
-    let lat = toNullableNumber(body.lat);
-    let lng = toNullableNumber(body.lng);
+    const body = validated.data;
+    let lat = body.lat ?? null;
+    let lng = body.lng ?? null;
     let geocodeStatus = body.geocode_status || 'pending';
 
     if (lat !== null && lng !== null) {
@@ -136,11 +139,11 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
       if (geocodeStatus === 'manual') {
         const stopForCache = {
           cep: body.cep,
-          street,
+          street: body.street,
           number: body.number,
           neighborhood: body.neighborhood,
-          city,
-          state,
+          city: body.city,
+          state: body.state,
         };
         await geoQueue.saveToCache(buildCacheKey(stopForCache), stopForCache, {
           lat,
@@ -150,11 +153,11 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
       }
     } else if (body.autoGeocode !== false) {
       const geo = await geoQueue.resolveStop({
-        street,
+        street: body.street,
         number: body.number,
         neighborhood: body.neighborhood,
-        city,
-        state,
+        city: body.city,
+        state: body.state,
         cep: body.cep,
       });
       if (geo.lat !== null && geo.lng !== null) {
@@ -172,17 +175,17 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
         city, state, notes, lat, lng, geocode_status, is_depot
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        name,
-        String(body.phone || '').trim(),
-        String(body.email || '').trim(),
-        String(body.cep || '').trim(),
-        street,
-        String(body.number || '').trim(),
-        String(body.complement || '').trim(),
-        String(body.neighborhood || '').trim(),
-        city,
-        state,
-        String(body.notes || '').trim(),
+        body.name,
+        body.phone,
+        body.email,
+        body.cep,
+        body.street,
+        body.number,
+        body.complement,
+        body.neighborhood,
+        body.city,
+        body.state,
+        body.notes,
         lat,
         lng,
         geocodeStatus,
@@ -197,24 +200,34 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
   });
 
   router.put('/:id', async (req, res) => {
-    const id = Number(req.params.id);
+    const idCheck = parsePositiveIntId(req.params.id, 'ID do endereço');
+    if (!idCheck.ok) {
+      return res.status(400).json({ error: idCheck.error });
+    }
+    const id = idCheck.value;
+
     const existing = await db.get('SELECT * FROM addresses WHERE id = ? AND active = 1', [id]);
     if (!existing) {
       return res.status(404).json({ error: 'Endereço não encontrado.' });
     }
 
-    const body = req.body || {};
-    const name = String(body.name ?? existing.name).trim();
-    const street = String(body.street ?? existing.street).trim();
-    const city = String(body.city ?? existing.city).trim();
-    const state = String(body.state ?? existing.state).trim().toUpperCase().slice(0, 2);
+    const validated = validateBody(addressUpdateSchema, req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error, details: validated.details });
+    }
+
+    const body = validated.data;
+    const name = body.name ?? existing.name;
+    const street = body.street ?? existing.street;
+    const city = body.city ?? existing.city;
+    const state = body.state ?? existing.state;
 
     if (!name || !street || !city || !state) {
       return res.status(400).json({ error: 'Nome, rua, cidade e UF são obrigatórios.' });
     }
 
-    let lat = body.lat !== undefined ? toNullableNumber(body.lat) : existing.lat;
-    let lng = body.lng !== undefined ? toNullableNumber(body.lng) : existing.lng;
+    let lat = body.lat !== undefined ? body.lat : existing.lat;
+    let lng = body.lng !== undefined ? body.lng : existing.lng;
     let geocodeStatus = body.geocode_status ?? existing.geocode_status;
 
     if (lat !== null && lng !== null) {
@@ -264,16 +277,16 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
        WHERE id = ?`,
       [
         name,
-        String(body.phone ?? existing.phone).trim(),
-        String(body.email ?? existing.email).trim(),
-        String(body.cep ?? existing.cep).trim(),
+        body.phone ?? existing.phone,
+        body.email ?? existing.email,
+        body.cep ?? existing.cep,
         street,
-        String(body.number ?? existing.number).trim(),
-        String(body.complement ?? existing.complement).trim(),
-        String(body.neighborhood ?? existing.neighborhood).trim(),
+        body.number ?? existing.number,
+        body.complement ?? existing.complement,
+        body.neighborhood ?? existing.neighborhood,
         city,
         state,
-        String(body.notes ?? existing.notes).trim(),
+        body.notes ?? existing.notes,
         lat,
         lng,
         geocodeStatus,
@@ -287,7 +300,11 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
   });
 
   router.delete('/:id', async (req, res) => {
-    const id = Number(req.params.id);
+    const idCheck = parsePositiveIntId(req.params.id, 'ID do endereço');
+    if (!idCheck.ok) {
+      return res.status(400).json({ error: idCheck.error });
+    }
+    const id = idCheck.value;
     const info = await db.run(
       "UPDATE addresses SET active = 0, updated_at = datetime('now') WHERE id = ?",
       [id]
@@ -299,7 +316,11 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
   });
 
   router.post('/:id/geocode', async (req, res) => {
-    const id = Number(req.params.id);
+    const idCheck = parsePositiveIntId(req.params.id, 'ID do endereço');
+    if (!idCheck.ok) {
+      return res.status(400).json({ error: idCheck.error });
+    }
+    const id = idCheck.value;
     const existing = await db.get('SELECT * FROM addresses WHERE id = ? AND active = 1', [id]);
     if (!existing) {
       return res.status(404).json({ error: 'Endereço não encontrado.' });
@@ -307,9 +328,10 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
 
     const geo = await geoQueue.resolveStop(existing);
     if (geo.lat === null || geo.lng === null) {
-      await db.run("UPDATE addresses SET geocode_status = 'failed', updated_at = datetime('now') WHERE id = ?", [
-        id,
-      ]);
+      await db.run(
+        "UPDATE addresses SET geocode_status = 'failed', updated_at = datetime('now') WHERE id = ?",
+        [id]
+      );
       const updated = await db.get('SELECT * FROM addresses WHERE id = ?', [id]);
       return res.status(404).json({ error: 'Coordenadas não encontradas.', address: updated });
     }
