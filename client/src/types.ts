@@ -1,4 +1,20 @@
 export type GeocodeStatus = 'ok' | 'manual' | 'pending' | 'failed';
+export type GeocodePrecision = 'exact' | 'manual' | 'street_approx' | 'cep' | 'fallback';
+
+export interface GeocodePreviewResponse {
+  lat: number;
+  lng: number;
+  precision: GeocodePrecision;
+  status_geo: 'geocoded' | 'fallback';
+  fromCache: boolean;
+}
+
+export interface GeocodeAddressResponse {
+  address: Address;
+  precision: GeocodePrecision;
+  status_geo: 'geocoded' | 'fallback';
+  fromCache: boolean;
+}
 
 export type RouteStatus = 'planejada' | 'em_rota' | 'concluida' | 'cancelada';
 export type StopStatus = 'pendente' | 'em_rota' | 'entregue' | 'falha';

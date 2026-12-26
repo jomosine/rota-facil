@@ -4,6 +4,8 @@ import type {
   AuthUser,
   DashboardStats,
   Driver,
+  GeocodeAddressResponse,
+  GeocodePreviewResponse,
   ImportPreviewResult,
   ImportPreviewRow,
   PlannedRoute,
@@ -81,7 +83,7 @@ export const api = {
     state: string;
     cep?: string;
   }) =>
-    request<{ lat: number; lng: number; displayName: string; precision: string }>('/api/geocode', {
+    request<GeocodePreviewResponse>('/api/geocode', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -111,7 +113,7 @@ export const api = {
     request<{ deleted: boolean; id: number }>(`/api/addresses/${id}`, { method: 'DELETE' }),
 
   geocodeAddressById: (id: number) =>
-    request<{ address: Address; precision: string }>(`/api/addresses/${id}/geocode`, {
+    request<GeocodeAddressResponse>(`/api/addresses/${id}/geocode`, {
       method: 'POST',
     }),
 

@@ -1,10 +1,37 @@
 import { useEffect, useState } from 'react';
-import { Loader2, MapPin, Search, X } from 'lucide-react';
+import { AlertTriangle, Loader2, MapPin, Search, X } from 'lucide-react';
 import { api } from '../api';
 import type { Address, GeocodeStatus } from '../types';
 import { formatCepMask } from '../utils/format';
 import { PinPickerMap } from './PinPickerMap';
 import { useToast } from './Toast';
+
+function buildLocationFingerprint(fields: {
+  cep?: string;
+  street?: string;
+  number?: string;
+  neighborhood?: string;
+  city?: string;
+  state?: string;
+}): string {
+  const norm = (val?: string) =>
+    String(val || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const cleanCep = String(fields.cep || '').replace(/\D/g, '');
+  return [
+    cleanCep,
+    norm(fields.street),
+    norm(fields.number),
+    norm(fields.neighborhood),
+    norm(fields.city),
+    norm(fields.state),
+  ].join('|');
+}
 
 interface AddressModalProps {
   address?: Address | null;
@@ -30,12 +57,29 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
   const [geocodeStatus, setGeocodeStatus] = useState<GeocodeStatus>(
     address?.geocode_status || 'pending'
   );
+  const [coordsLocationKey, setCoordsLocationKey] = useState<string>(() =>
+    address && address.lat !== null && address.lng !== null
+      ? buildLocationFingerprint(address)
+      : ''
+  );
 
   const [cepLoading, setCepLoading] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+
+  const currentLocationKey = buildLocationFingerprint({
+    cep,
+    street,
+    number,
+    neighborhood,
+    city,
+    state,
+  });
+  const hasStaleCoords = Boolean(
+    lat !== null && lng !== null && coordsLocationKey && currentLocationKey !== coordsLocationKey
+  );
 
   async function handleLookupCep(rawCep: string) {
     const clean = rawCep.replace(/\D/g, '');
@@ -79,7 +123,14 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
       setLat(res.lat);
       setLng(res.lng);
       setGeocodeStatus('ok');
-      setInfo('Coordenadas localizadas no OpenStreetMap.');
+      setCoordsLocationKey(currentLocationKey);
+      if (res.status_geo === 'fallback') {
+        setInfo(
+          'Coordenada aproximada localizada (rua/CEP/bairro). Ajuste o pino no mapa se necessário.'
+        );
+      } else {
+        setInfo('Coordenadas localizadas no OpenStreetMap.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível localizar.');
     } finally {
@@ -96,6 +147,7 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
     setSaving(true);
     setError('');
     try {
+      const shouldRegeocode = lat === null || lng === null || hasStaleCoords;
       const payload = {
         name: name.trim(),
         phone: phone.trim(),
@@ -108,10 +160,10 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
         state: state.trim().toUpperCase().slice(0, 2),
         notes: notes.trim(),
         is_depot: isDepot ? 1 : 0,
-        lat,
-        lng,
-        geocode_status: lat !== null && lng !== null ? geocodeStatus : 'pending',
-        autoGeocode: lat === null || lng === null,
+        lat: shouldRegeocode ? null : lat,
+        lng: shouldRegeocode ? null : lng,
+        geocode_status: shouldRegeocode ? ('pending' as GeocodeStatus) : geocodeStatus,
+        autoGeocode: shouldRegeocode,
       };
 
       if (address) {
@@ -346,6 +398,18 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
               </button>
             </div>
 
+            {hasStaleCoords && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  O endereço foi alterado em relação ao pino atual. Clique em{' '}
+                  <strong>Localizar no Mapa</strong> (ou ajuste o pino) para conferir antes de
+                  salvar — caso contrário, as coordenadas serão atualizadas automaticamente ao
+                  salvar.
+                </span>
+              </div>
+            )}
+
             <PinPickerMap
               lat={lat}
               lng={lng}
@@ -353,6 +417,7 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
                 setLat(newLat);
                 setLng(newLng);
                 setGeocodeStatus('manual');
+                setCoordsLocationKey(currentLocationKey);
               }}
             />
           </section>

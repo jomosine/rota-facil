@@ -270,6 +270,67 @@ describe('API HTTP, Autenticação, CORS, Validação Zod e SQLite', () => {
     });
     assert.equal(createdDriver.status, 201);
     assert.equal(createdDriver.body.name, 'Motorista Teste');
+
+    // Editar apenas o nome mantém coordenadas originais
+    const renamed = await apiJson(`/api/addresses/${createdAddr.body.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: 'Cliente Teste Renomeado',
+        lat: -23.568,
+        lng: -46.669,
+      }),
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.body.lat, -23.568);
+    assert.equal(renamed.body.lng, -46.669);
+
+    // Prepara cache para novo endereço e verifica re-geocodificação automática ao mudar a rua
+    const newStop = {
+      cep: '01310-100',
+      street: 'Avenida Paulista',
+      number: '1500',
+      neighborhood: 'Bela Vista',
+      city: 'São Paulo',
+      state: 'SP',
+    };
+    const queue = new NominatimQueue(db, 10);
+    await queue.saveToCache(buildCacheKey(newStop), newStop, {
+      lat: -23.5614,
+      lng: -46.6559,
+      precision_type: 'exact',
+    });
+
+    const movedAddress = await apiJson(`/api/addresses/${createdAddr.body.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        ...newStop,
+        // Mesmo reenviando coordenadas antigas, backend detecta mudança de endereço e re-geocodifica
+        lat: -23.568,
+        lng: -46.669,
+      }),
+    });
+    assert.equal(movedAddress.status, 200);
+    assert.equal(movedAddress.body.lat, -23.5614);
+    assert.equal(movedAddress.body.lng, -46.6559);
+    assert.equal(movedAddress.body.geocode_status, 'ok');
+
+    // Mudança com pino manual explícito respeita coordenadas escolhidas pelo usuário
+    const manualPin = await apiJson(`/api/addresses/${createdAddr.body.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        street: 'Rua Augusta',
+        number: '200',
+        city: 'São Paulo',
+        state: 'SP',
+        lat: -23.553,
+        lng: -46.659,
+        geocode_status: 'manual',
+      }),
+    });
+    assert.equal(manualPin.status, 200);
+    assert.equal(manualPin.body.lat, -23.553);
+    assert.equal(manualPin.body.lng, -46.659);
+    assert.equal(manualPin.body.geocode_status, 'manual');
   });
 
   it('Fluxo completo: planejar rota, salvar e atualizar status das paradas sincroniza status da rota', async () => {
@@ -429,6 +490,69 @@ describe('GeoCache, NominatimQueue e OSRM Service', () => {
     assert.equal(resolved.precision_type, 'manual');
     assert.equal(resolved.lat, -23.56241);
     assert.equal(resolved.lng, -46.65445);
+
+    await db.close();
+  });
+
+  it('NominatimQueue executa cascata estruturada -> fallback e respeita rate-limit entre chamadas concorrentes', async () => {
+    const db = await createDatabase(':memory:');
+    const callTimestamps = [];
+    const calledUrls = [];
+
+    const mockFetch = async (url) => {
+      callTimestamps.push(Date.now());
+      calledUrls.push(url);
+      const parsed = new URL(url);
+      // Simula falha nas consultas exatas e acerto na tentativa sem número (street_approx) ou bairro
+      if (parsed.searchParams.get('street')) {
+        return { ok: true, async json() { return []; } };
+      }
+      const q = parsed.searchParams.get('q') || '';
+      if (q.includes('999')) {
+        return { ok: true, async json() { return []; } };
+      }
+      return {
+        ok: true,
+        async json() {
+          return [{ lat: '-23.555', lon: '-46.644', display_name: 'Rua Exemplo, SP' }];
+        },
+      };
+    };
+
+    const minIntervalMs = 45;
+    const queue = new NominatimQueue(db, minIntervalMs, { fetch: mockFetch });
+
+    const [res1, res2] = await Promise.all([
+      queue.resolveStop({
+        street: 'Rua Exemplo',
+        number: '999',
+        neighborhood: 'Centro',
+        city: 'São Paulo',
+        state: 'SP',
+      }),
+      queue.resolveStop({
+        street: 'Rua Segunda',
+        number: '999',
+        neighborhood: 'Consolação',
+        city: 'São Paulo',
+        state: 'SP',
+      }),
+    ]);
+
+    assert.equal(res1.precision_type, 'street_approx');
+    assert.equal(res1.status_geo, 'fallback');
+    assert.equal(res1.lat, -23.555);
+    assert.equal(res2.precision_type, 'street_approx');
+    assert.ok(calledUrls.some((u) => u.includes('street=Rua+Exemplo+999')));
+    assert.ok(callTimestamps.length >= 6);
+
+    for (let i = 1; i < callTimestamps.length; i++) {
+      const gap = callTimestamps[i] - callTimestamps[i - 1];
+      assert.ok(
+        gap >= minIntervalMs - 5,
+        `Esperava intervalo >= ${minIntervalMs - 5}ms entre chamadas Nominatim, obtido ${gap}ms`
+      );
+    }
 
     await db.close();
   });
