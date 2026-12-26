@@ -27,16 +27,27 @@ export function buildHaversineMatrix(points) {
   };
 }
 
-function tourCost(order, matrix, returnToDepot) {
-  if (order.length === 0) return 0;
-  let cost = matrix[0][order[0]];
-  for (let i = 0; i < order.length - 1; i++) {
-    cost += matrix[order[i]][order[i + 1]];
+function buildPrefixCosts(route, matrix) {
+  const m = route.length;
+  const fwd = new Float64Array(m);
+  const rev = new Float64Array(m);
+  for (let p = 1; p < m; p++) {
+    fwd[p] = fwd[p - 1] + matrix[route[p - 1]][route[p]];
+    rev[p] = rev[p - 1] + matrix[route[p]][route[p - 1]];
   }
-  if (returnToDepot) {
-    cost += matrix[order[order.length - 1]][0];
+  return { fwd, rev };
+}
+
+function reverseInPlace(arr, start, end) {
+  let left = start;
+  let right = end;
+  while (left < right) {
+    const tmp = arr[left];
+    arr[left] = arr[right];
+    arr[right] = tmp;
+    left++;
+    right--;
   }
-  return cost;
 }
 
 export function solveTspOrder(durationMatrix, returnToDepot = true) {
@@ -67,8 +78,9 @@ export function solveTspOrder(durationMatrix, returnToDepot = true) {
     current = bestNext;
   }
 
-  // Melhoria local 2-Opt
-  if (route.length >= 3) {
+  // Melhoria local 2-Opt com avaliação exata em O(1) por candidato (inclusive matrizes assimétricas)
+  const m = route.length;
+  if (m >= 3) {
     let improved = true;
     let iterations = 0;
     const maxIterations = 200;
@@ -76,19 +88,26 @@ export function solveTspOrder(durationMatrix, returnToDepot = true) {
     while (improved && iterations < maxIterations) {
       improved = false;
       iterations++;
-      let currentCost = tourCost(route, durationMatrix, returnToDepot);
+      let { fwd, rev } = buildPrefixCosts(route, durationMatrix);
 
-      for (let i = 0; i < route.length - 1; i++) {
-        for (let k = i + 1; k < route.length; k++) {
-          const candidate = [
-            ...route.slice(0, i),
-            ...route.slice(i, k + 1).reverse(),
-            ...route.slice(k + 1),
-          ];
-          const candidateCost = tourCost(candidate, durationMatrix, returnToDepot);
-          if (candidateCost + 1e-6 < currentCost) {
-            route.splice(0, route.length, ...candidate);
-            currentCost = candidateCost;
+      for (let i = 0; i < m - 1; i++) {
+        const prevNode = i === 0 ? 0 : route[i - 1];
+        for (let k = i + 1; k < m; k++) {
+          const nextNode = k === m - 1 ? (returnToDepot ? 0 : -1) : route[k + 1];
+
+          const oldCost =
+            durationMatrix[prevNode][route[i]] +
+            (fwd[k] - fwd[i]) +
+            (nextNode !== -1 ? durationMatrix[route[k]][nextNode] : 0);
+
+          const newCost =
+            durationMatrix[prevNode][route[k]] +
+            (rev[k] - rev[i]) +
+            (nextNode !== -1 ? durationMatrix[route[i]][nextNode] : 0);
+
+          if (newCost + 1e-6 < oldCost) {
+            reverseInPlace(route, i, k);
+            ({ fwd, rev } = buildPrefixCosts(route, durationMatrix));
             improved = true;
           }
         }
@@ -97,6 +116,66 @@ export function solveTspOrder(durationMatrix, returnToDepot = true) {
   }
 
   return route;
+}
+
+function partitionOrderedStops(orderedStops, drivers) {
+  const activeDrivers = drivers.map((d) => ({
+    driver: d,
+    capacity: Math.max(1, Number(d.max_stops) || 25),
+    stops: [],
+  }));
+
+  const totalCapacity = activeDrivers.reduce((sum, item) => sum + item.capacity, 0);
+  let cursor = 0;
+
+  for (let i = 0; i < activeDrivers.length; i++) {
+    const remainingStops = orderedStops.length - cursor;
+    if (remainingStops <= 0) break;
+
+    if (i === activeDrivers.length - 1) {
+      activeDrivers[i].stops = orderedStops.slice(cursor);
+      cursor = orderedStops.length;
+      break;
+    }
+
+    const remainingCap = activeDrivers.slice(i).reduce((sum, item) => sum + item.capacity, 0);
+    const share = Math.round(
+      (remainingStops * activeDrivers[i].capacity) / Math.max(1, remainingCap)
+    );
+    const minNeededForRest = Math.max(
+      0,
+      remainingStops - activeDrivers.slice(i + 1).reduce((sum, item) => sum + item.capacity, 0)
+    );
+    const count = Math.min(
+      activeDrivers[i].capacity,
+      Math.max(minNeededForRest, Math.min(remainingStops, Math.max(1, share)))
+    );
+
+    activeDrivers[i].stops = orderedStops.slice(cursor, cursor + count);
+    cursor += count;
+  }
+
+  if (cursor < orderedStops.length && totalCapacity > 0) {
+    activeDrivers[activeDrivers.length - 1].stops.push(...orderedStops.slice(cursor));
+  }
+
+  return activeDrivers
+    .filter((item) => item.stops.length > 0)
+    .map((item) => ({ driver: item.driver, stops: item.stops }));
+}
+
+function scoreClusters(depot, clusters) {
+  let total = 0;
+  for (const cluster of clusters) {
+    const list = cluster.stops;
+    if (list.length === 0) continue;
+    total += haversineMeters(depot, list[0]);
+    for (let i = 0; i < list.length - 1; i++) {
+      total += haversineMeters(list[i], list[i + 1]);
+    }
+    total += haversineMeters(list[list.length - 1], depot);
+  }
+  return total;
 }
 
 export function clusterStopsForDrivers(depot, stops, drivers) {
@@ -116,47 +195,30 @@ export function clusterStopsForDrivers(depot, stops, drivers) {
     return haversineMeters(depot, a) - haversineMeters(depot, b);
   });
 
-  const activeDrivers = drivers.map((d) => ({
-    driver: d,
-    capacity: Math.max(1, Number(d.max_stops) || 25),
-    stops: [],
-  }));
+  const n = sortedStops.length;
+  if (n <= 1) {
+    return partitionOrderedStops(sortedStops, drivers);
+  }
 
-  const totalCapacity = activeDrivers.reduce((sum, item) => sum + item.capacity, 0);
-  let cursor = 0;
+  // Sweep angular com múltiplos pontos de corte para evitar dividir grupos na linha oeste (-π/+π)
+  const maxCandidates = Math.min(n, 36);
+  const step = n / maxCandidates;
+  let bestClusters = null;
+  let bestScore = Infinity;
 
-  for (let i = 0; i < activeDrivers.length; i++) {
-    const remainingStops = sortedStops.length - cursor;
-    if (remainingStops <= 0) break;
-
-    if (i === activeDrivers.length - 1) {
-      activeDrivers[i].stops = sortedStops.slice(cursor);
-      cursor = sortedStops.length;
-      break;
+  for (let c = 0; c < maxCandidates; c++) {
+    const offset = Math.floor(c * step) % n;
+    const rotated =
+      offset === 0 ? sortedStops : [...sortedStops.slice(offset), ...sortedStops.slice(0, offset)];
+    const candidate = partitionOrderedStops(rotated, drivers);
+    const score = scoreClusters(depot, candidate);
+    if (score + 1e-6 < bestScore) {
+      bestScore = score;
+      bestClusters = candidate;
     }
-
-    const remainingCap = activeDrivers.slice(i).reduce((sum, item) => sum + item.capacity, 0);
-    const share = Math.round((remainingStops * activeDrivers[i].capacity) / Math.max(1, remainingCap));
-    const minNeededForRest = Math.max(
-      0,
-      remainingStops - activeDrivers.slice(i + 1).reduce((sum, item) => sum + item.capacity, 0)
-    );
-    const count = Math.min(
-      activeDrivers[i].capacity,
-      Math.max(minNeededForRest, Math.min(remainingStops, Math.max(1, share)))
-    );
-
-    activeDrivers[i].stops = sortedStops.slice(cursor, cursor + count);
-    cursor += count;
   }
 
-  if (cursor < sortedStops.length && totalCapacity > 0) {
-    activeDrivers[activeDrivers.length - 1].stops.push(...sortedStops.slice(cursor));
-  }
-
-  return activeDrivers
-    .filter((item) => item.stops.length > 0)
-    .map((item) => ({ driver: item.driver, stops: item.stops }));
+  return bestClusters || partitionOrderedStops(sortedStops, drivers);
 }
 
 export async function calculateSingleRoute({

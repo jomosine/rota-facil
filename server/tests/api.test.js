@@ -31,6 +31,18 @@ describe('Algoritmos de Roteirização', () => {
     assert.deepEqual(order, [2, 3, 4, 1]);
   });
 
+  it('solveTspOrder otimiza corretamente matriz assimétrica (ruas de mão única) com 2-Opt', () => {
+    // 0 = depósito; caminho ótimo 0 -> 1 -> 2 -> 3 -> 0 custa 4, enquanto ordem reversa custa muito mais
+    const asymmetric = [
+      [0, 1, 10, 10],
+      [50, 0, 1, 20],
+      [50, 50, 0, 1],
+      [1, 50, 50, 0],
+    ];
+    const order = solveTspOrder(asymmetric, true);
+    assert.deepEqual(order, [1, 2, 3]);
+  });
+
   it('clusterStopsForDrivers distribui paradas entre múltiplos motoristas respeitando max_stops', () => {
     const depot = { lat: -23.55, lng: -46.63 };
     const stops = [
@@ -51,6 +63,33 @@ describe('Algoritmos de Roteirização', () => {
     assert.ok(clusters[0].stops.length <= 2);
     assert.ok(clusters[1].stops.length <= 4);
   });
+
+  it('clusterStopsForDrivers mantém paradas vizinhas na fronteira oeste (-π/+π) no mesmo grupo', () => {
+    const depot = { lat: -23.55, lng: -46.63 };
+    // Dois grupos bem separados: 2 paradas coladas a oeste (uma levemente ao norte e outra ao sul) e 2 a leste
+    const stops = [
+      { id: 1, lat: -23.549, lng: -46.70 }, // Oeste-Norte (ângulo ~ +3.12 rad)
+      { id: 2, lat: -23.551, lng: -46.70 }, // Oeste-Sul (ângulo ~ -3.12 rad)
+      { id: 3, lat: -23.549, lng: -46.56 }, // Leste-Norte
+      { id: 4, lat: -23.551, lng: -46.56 }, // Leste-Sul
+    ];
+    const drivers = [
+      { id: 1, name: 'Motorista A', max_stops: 2 },
+      { id: 2, name: 'Motorista B', max_stops: 2 },
+    ];
+
+    const clusters = clusterStopsForDrivers(depot, stops, drivers);
+    assert.equal(clusters.length, 2);
+    const groups = clusters.map((c) => c.stops.map((s) => s.id).sort((a, b) => a - b));
+    assert.ok(
+      groups.some((g) => g[0] === 1 && g[1] === 2),
+      `Esperava [1,2] juntos, obtido ${JSON.stringify(groups)}`
+    );
+    assert.ok(
+      groups.some((g) => g[0] === 3 && g[1] === 4),
+      `Esperava [3,4] juntos, obtido ${JSON.stringify(groups)}`
+    );
+  });
 });
 
 describe('Importador de Planilhas', () => {
@@ -63,6 +102,7 @@ describe('Importador de Planilhas', () => {
     assert.equal(result.valid[0].name, 'Padaria Central');
     assert.equal(result.valid[0].city, 'São Paulo');
     assert.equal(result.valid[0].state, 'SP');
+    assert.equal(result.valid[0].delivery_window, '08:00 - 12:00');
   });
 
   it('parseSpreadsheetBuffer rejeita formato legado .xls por segurança', async () => {
@@ -253,11 +293,13 @@ describe('API HTTP, Autenticação, CORS, Validação Zod e SQLite', () => {
         state: 'SP',
         lat: -23.568,
         lng: -46.669,
+        delivery_window: '08:00 - 12:00',
         autoGeocode: false,
       }),
     });
     assert.equal(createdAddr.status, 201);
     assert.equal(createdAddr.body.geocode_status, 'ok');
+    assert.equal(createdAddr.body.delivery_window, '08:00 - 12:00');
 
     const createdDriver = await apiJson('/api/drivers', {
       method: 'POST',

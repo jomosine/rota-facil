@@ -5,8 +5,7 @@ import {
   Copy,
   ExternalLink,
   Loader2,
-  MessageSquarePlus,
-  Navigation,
+  Smartphone,
   Trash2,
   Truck,
 } from 'lucide-react';
@@ -18,6 +17,8 @@ import {
   type MapPolyline,
   type MapStopMarker,
 } from '../components/RouteMap';
+import { DriverModeView } from '../components/routes/DriverModeView';
+import { RouteStopCard } from '../components/routes/RouteStopCard';
 import { RoutesListSkeleton } from '../components/Skeleton';
 import { useToast } from '../components/Toast';
 import type { RouteStatus, SavedRouteDetail, SavedRouteSummary, StopStatus } from '../types';
@@ -28,21 +29,19 @@ import {
   ROUTE_STATUS_INFO,
   STOP_STATUS_INFO,
 } from '../utils/format';
-import { buildGoogleMapsLegs, buildWazeUrl, buildWhatsAppRouteText } from '../utils/navigationLinks';
+import { buildGoogleMapsLegs, buildWhatsAppRouteText } from '../utils/navigationLinks';
 
 interface RoutesPageProps {
   selectedRouteId: number | null;
-  onSelectRouteId: (id: number | null) => void;
+  driverMode?: boolean;
+  onSelectRouteId: (id: number | null, driverMode?: boolean) => void;
 }
 
-const STOP_STATUS_ACTIVE_CLASSES: Record<StopStatus, string> = {
-  pendente: 'bg-slate-600 text-white shadow-xs',
-  em_rota: 'bg-br-blue-light text-white shadow-xs',
-  entregue: 'bg-br-green text-white shadow-xs',
-  falha: 'bg-rose-600 text-white shadow-xs',
-};
-
-export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps) {
+export function RoutesPage({
+  selectedRouteId,
+  driverMode = false,
+  onSelectRouteId,
+}: RoutesPageProps) {
   const toast = useToast();
   const [routes, setRoutes] = useState<SavedRouteSummary[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -186,6 +185,7 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
         addressLine: s.full_address,
         phone: s.phone,
         notes: s.notes,
+        deliveryWindow: s.delivery_window || undefined,
         lat: s.lat,
         lng: s.lng,
       })),
@@ -203,6 +203,18 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
         <div className="flex h-64 items-center justify-center">
           <Loader2 className="h-7 w-7 animate-spin text-br-green" />
         </div>
+      );
+    }
+
+    if (driverMode) {
+      return (
+        <DriverModeView
+          detail={detail}
+          updatingStopId={updatingStopId}
+          onExitDriverMode={() => onSelectRouteId(detail.id, false)}
+          onStopStatusChange={handleStopStatusChange}
+          onStopNotesSave={handleStopNotesSave}
+        />
       );
     }
 
@@ -371,6 +383,15 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
                 {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? 'Copiado!' : 'WhatsApp'}
               </button>
+              <button
+                type="button"
+                onClick={() => onSelectRouteId(detail.id, true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-br-blue px-3 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                title="Abrir visualização simplificada para entregas em campo"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-br-yellow" />
+                Modo Motorista
+              </button>
             </div>
           </div>
 
@@ -393,152 +414,40 @@ export function RoutesPage({ selectedRouteId, onSelectRouteId }: RoutesPageProps
             )}
 
             {detail.stops.map((stop) => {
-              const info = STOP_STATUS_INFO[stop.status];
-              const isHighlighted = hoveredStopId === stop.id;
-              const isDelivered = stop.status === 'entregue';
               const showNoteInput =
                 Boolean(stop.delivery_notes) ||
                 stop.status === 'falha' ||
                 Boolean(expandedNoteStopIds[stop.id]);
 
               return (
-                <div key={stop.id}>
-                  <div
-                    className="ml-5 border-l-2 pl-4 py-1"
-                    style={{ borderColor: routeLineColor }}
-                  >
-                    {stop.leg_distance_m > 0 && (
-                      <span className="inline-flex items-center rounded-full bg-slate-100 dark:bg-br-navy px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                        ↓ {formatDistance(stop.leg_distance_m)} •{' '}
-                        {formatDuration(stop.leg_duration_s)}
-                      </span>
-                    )}
-                  </div>
-
-                  <div
-                    ref={(el) => {
-                      if (el) {
-                        stopCardRefs.current.set(stop.id, el);
-                      } else {
-                        stopCardRefs.current.delete(stop.id);
-                      }
-                    }}
-                    onMouseEnter={() => setHoveredStopId(stop.id)}
-                    onMouseLeave={() => setHoveredStopId(null)}
-                    onClick={() =>
-                      setFocusStopRequest((prev) => ({
-                        id: stop.id,
-                        seq: (prev?.seq ?? 0) + 1,
-                      }))
+                <RouteStopCard
+                  key={stop.id}
+                  stop={stop}
+                  routeLineColor={routeLineColor}
+                  isHighlighted={hoveredStopId === stop.id}
+                  isUpdating={updatingStopId === stop.id}
+                  showNoteInput={showNoteInput}
+                  cardRef={(el) => {
+                    if (el) {
+                      stopCardRefs.current.set(stop.id, el);
+                    } else {
+                      stopCardRefs.current.delete(stop.id);
                     }
-                    className={`rounded-xl border p-3.5 space-y-2.5 cursor-pointer transition-all ${
-                      isHighlighted
-                        ? 'border-br-green ring-2 ring-br-green/25 bg-emerald-50/40 dark:bg-emerald-950/30 opacity-100'
-                        : isDelivered
-                          ? 'border-slate-200 dark:border-br-navy-border bg-slate-50/60 dark:bg-br-navy/30 opacity-75 hover:opacity-100'
-                          : 'border-slate-200 dark:border-br-navy-border bg-white dark:bg-br-navy/50 hover:border-slate-300 dark:hover:border-blue-700'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5">
-                        <span
-                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
-                          style={{ backgroundColor: info.mapColor }}
-                        >
-                          {stop.stop_order}
-                        </span>
-                        <div>
-                          <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                            {stop.recipient_name}
-                          </div>
-                          <div className="text-xs text-slate-600 dark:text-slate-300">
-                            {stop.full_address}
-                          </div>
-                          {stop.phone && (
-                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                              Tel: {stop.phone}
-                            </div>
-                          )}
-                          {stop.notes && (
-                            <div className="text-xs text-amber-700 dark:text-br-yellow mt-0.5">
-                              Obs: {stop.notes}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <a
-                        href={buildWazeUrl(stop.lat, stop.lng)}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/60 px-2.5 py-1 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60"
-                      >
-                        <Navigation className="h-3 w-3" /> Waze
-                      </a>
-                    </div>
-
-                    {/* Controle Segmentado de Status (Semelhança) */}
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="grid grid-cols-4 gap-1 rounded-lg border border-slate-200 dark:border-br-navy-border bg-slate-100 dark:bg-br-navy p-1"
-                    >
-                      {(
-                        [
-                          { id: 'pendente', label: 'Pendente' },
-                          { id: 'em_rota', label: 'Em Rota' },
-                          { id: 'entregue', label: 'Entregue' },
-                          { id: 'falha', label: 'Falha' },
-                        ] as const
-                      ).map((btn) => {
-                        const active = stop.status === btn.id;
-                        return (
-                          <button
-                            key={btn.id}
-                            type="button"
-                            disabled={updatingStopId === stop.id}
-                            onClick={() => handleStopStatusChange(stop.id, btn.id)}
-                            className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-all ${
-                              active
-                                ? STOP_STATUS_ACTIVE_CLASSES[btn.id]
-                                : 'text-slate-600 dark:text-slate-400 hover:bg-white/70 dark:hover:bg-white/10'
-                            }`}
-                          >
-                            {btn.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Observação sob demanda (Prägnanz) */}
-                    <div onClick={(e) => e.stopPropagation()}>
-                      {showNoteInput ? (
-                        <input
-                          type="text"
-                          defaultValue={stop.delivery_notes}
-                          onBlur={(e) => {
-                            if (e.target.value !== stop.delivery_notes) {
-                              void handleStopNotesSave(stop.id, e.target.value);
-                            }
-                          }}
-                          placeholder="Registrar observação da entrega (ex: Recebido por João)..."
-                          className="animate-page-enter w-full rounded-lg border border-slate-200 dark:border-br-navy-border bg-slate-50 dark:bg-br-navy px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-br-green focus:bg-white dark:focus:bg-br-navy-card focus:outline-none"
-                        />
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedNoteStopIds((prev) => ({ ...prev, [stop.id]: true }))
-                          }
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-br-green dark:hover:text-br-yellow"
-                        >
-                          <MessageSquarePlus className="h-3.5 w-3.5" />
-                          Adicionar observação
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                  }}
+                  onMouseEnter={() => setHoveredStopId(stop.id)}
+                  onMouseLeave={() => setHoveredStopId(null)}
+                  onClick={() =>
+                    setFocusStopRequest((prev) => ({
+                      id: stop.id,
+                      seq: (prev?.seq ?? 0) + 1,
+                    }))
+                  }
+                  onStatusChange={(status) => void handleStopStatusChange(stop.id, status)}
+                  onNotesSave={(notes) => void handleStopNotesSave(stop.id, notes)}
+                  onExpandNotes={() =>
+                    setExpandedNoteStopIds((prev) => ({ ...prev, [stop.id]: true }))
+                  }
+                />
               );
             })}
 

@@ -1,3 +1,5 @@
+export type NavTab = 'dashboard' | 'planner' | 'routes' | 'addresses' | 'drivers';
+
 export type GeocodeStatus = 'ok' | 'manual' | 'pending' | 'failed';
 export type GeocodePrecision = 'exact' | 'manual' | 'street_approx' | 'cep' | 'fallback';
 
@@ -46,6 +48,7 @@ export interface Address {
   city: string;
   state: string;
   notes: string;
+  delivery_window?: string;
   lat: number | null;
   lng: number | null;
   geocode_status: GeocodeStatus;
@@ -94,6 +97,7 @@ export interface RouteStop {
   full_address: string;
   phone: string;
   notes: string;
+  delivery_window?: string;
   lat: number;
   lng: number;
   status: StopStatus;
@@ -179,6 +183,7 @@ export interface ImportPreviewRow {
   city: string;
   state: string;
   notes: string;
+  delivery_window?: string;
   lat: number | null;
   lng: number | null;
   is_depot: number;

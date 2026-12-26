@@ -48,8 +48,8 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     const insertSql = `
       INSERT INTO addresses (
         name, phone, email, cep, street, number, complement, neighborhood,
-        city, state, notes, lat, lng, geocode_status, is_depot
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        city, state, notes, delivery_window, lat, lng, geocode_status, is_depot
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     try {
@@ -71,6 +71,7 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
             item.city,
             item.state,
             item.notes,
+            item.delivery_window || '',
             lat,
             lng,
             hasCoords ? item.geocode_status || 'ok' : 'pending',
@@ -172,8 +173,8 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     const result = await db.run(
       `INSERT INTO addresses (
         name, phone, email, cep, street, number, complement, neighborhood,
-        city, state, notes, lat, lng, geocode_status, is_depot
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        city, state, notes, delivery_window, lat, lng, geocode_status, is_depot
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         body.name,
         body.phone,
@@ -186,6 +187,7 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
         body.city,
         body.state,
         body.notes,
+        body.delivery_window || '',
         lat,
         lng,
         geocodeStatus,
@@ -318,7 +320,7 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
     await db.run(
       `UPDATE addresses SET
         name = ?, phone = ?, email = ?, cep = ?, street = ?, number = ?, complement = ?,
-        neighborhood = ?, city = ?, state = ?, notes = ?, lat = ?, lng = ?,
+        neighborhood = ?, city = ?, state = ?, notes = ?, delivery_window = ?, lat = ?, lng = ?,
         geocode_status = ?, is_depot = ?, updated_at = datetime('now')
        WHERE id = ?`,
       [
@@ -333,6 +335,7 @@ export function createAddressesRouter(db, geoQueue = new NominatimQueue(db)) {
         city,
         state,
         body.notes ?? existing.notes,
+        body.delivery_window ?? existing.delivery_window ?? '',
         lat,
         lng,
         geocodeStatus,

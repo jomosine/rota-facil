@@ -92,6 +92,7 @@ export const addressCreateSchema = z.object({
     z.string().min(2, 'Nome, rua, cidade e UF são obrigatórios.').max(2)
   ),
   notes: trimStr(1000).default(''),
+  delivery_window: trimStr(80).default(''),
   lat: nullableCoord(-90, 90, 'Latitude'),
   lng: nullableCoord(-180, 180, 'Longitude'),
   geocode_status: z.enum(GEOCODE_STATUS_VALUES).optional(),
@@ -115,6 +116,7 @@ export const addressUpdateSchema = z.object({
     z.string().min(2, 'UF inválida.').max(2).optional()
   ),
   notes: optionalTrimStr(1000),
+  delivery_window: optionalTrimStr(80),
   lat: nullableCoord(-90, 90, 'Latitude'),
   lng: nullableCoord(-180, 180, 'Longitude'),
   geocode_status: z.enum(GEOCODE_STATUS_VALUES).optional(),
@@ -137,6 +139,7 @@ const importItemSchema = z.object({
     z.string().min(2, 'UF obrigatória em item importado.').max(2)
   ),
   notes: trimStr(1000).default(''),
+  delivery_window: trimStr(80).default(''),
   lat: nullableCoord(-90, 90, 'Latitude'),
   lng: nullableCoord(-180, 180, 'Longitude'),
   geocode_status: z.enum(GEOCODE_STATUS_VALUES).optional(),
@@ -218,6 +221,7 @@ const saveRouteStopSchema = z.object({
   full_address: optionalTrimStr(500),
   phone: optionalTrimStr(40),
   notes: optionalTrimStr(1000),
+  delivery_window: optionalTrimStr(80),
   lat: z.coerce.number().min(-90).max(90),
   lng: z.coerce.number().min(-180).max(180),
   leg_distance_m: z.coerce.number().min(0).default(0),

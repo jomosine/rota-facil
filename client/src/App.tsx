@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Loader2,
@@ -15,12 +15,24 @@ import {
 import { api, UNAUTHORIZED_EVENT } from './api';
 import { AuthScreen } from './components/AuthScreen';
 import { ToastProvider } from './components/Toast';
-import { AddressesPage } from './pages/AddressesPage';
-import { DashboardPage, type NavTab } from './pages/DashboardPage';
-import { DriversPage } from './pages/DriversPage';
-import { PlannerPage } from './pages/PlannerPage';
-import { RoutesPage } from './pages/RoutesPage';
-import type { AuthSessionResponse, AuthUser } from './types';
+import type { AuthSessionResponse, AuthUser, NavTab } from './types';
+import { useAppRouter } from './utils/router';
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const PlannerPage = lazy(() =>
+  import('./pages/PlannerPage').then((m) => ({ default: m.PlannerPage }))
+);
+const RoutesPage = lazy(() =>
+  import('./pages/RoutesPage').then((m) => ({ default: m.RoutesPage }))
+);
+const AddressesPage = lazy(() =>
+  import('./pages/AddressesPage').then((m) => ({ default: m.AddressesPage }))
+);
+const DriversPage = lazy(() =>
+  import('./pages/DriversPage').then((m) => ({ default: m.DriversPage }))
+);
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Painel', icon: LayoutDashboard },
@@ -33,8 +45,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard
 type Theme = 'light' | 'dark';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [selectedRouteId, setSelectedRouteId] = useState<number | null>(null);
+  const { route, navigate } = useAppRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() =>
     document.documentElement.classList.contains('dark') ? 'dark' : 'light'
@@ -91,8 +102,6 @@ export default function App() {
       setupRequired: false,
       user,
     });
-    setActiveTab('dashboard');
-    setSelectedRouteId(null);
   }
 
   async function handleLogout() {
@@ -110,16 +119,12 @@ export default function App() {
   }
 
   function navigateTo(tab: NavTab) {
-    setActiveTab(tab);
-    if (tab !== 'routes') {
-      setSelectedRouteId(null);
-    }
+    navigate({ tab, routeId: null, driverMode: false });
     setMobileMenuOpen(false);
   }
 
-  function openRouteDetail(routeId: number) {
-    setSelectedRouteId(routeId);
-    setActiveTab('routes');
+  function openRouteDetail(routeId: number, driverMode = false) {
+    navigate({ tab: 'routes', routeId, driverMode });
     setMobileMenuOpen(false);
   }
 
@@ -183,7 +188,7 @@ export default function App() {
             <nav className="hidden lg:flex items-center gap-1">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const active = activeTab === item.id;
+                const active = route.tab === item.id;
                 return (
                   <button
                     key={item.id}
@@ -249,7 +254,7 @@ export default function App() {
             <nav className="border-t border-white/10 px-4 py-3 space-y-1 lg:hidden">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const active = activeTab === item.id;
+                const active = route.tab === item.id;
                 return (
                   <button
                     key={item.id}
@@ -272,17 +277,36 @@ export default function App() {
 
         {/* Conteúdo Principal */}
         <main className="flex-1 min-h-0 overflow-y-auto">
-          <div key={activeTab} className="h-full animate-page-enter">
-            {activeTab === 'dashboard' && (
-              <DashboardPage onNavigate={navigateTo} onOpenRouteDetail={openRouteDetail} />
-            )}
-            {activeTab === 'planner' && <PlannerPage onRouteSaved={openRouteDetail} />}
-            {activeTab === 'routes' && (
-              <RoutesPage selectedRouteId={selectedRouteId} onSelectRouteId={setSelectedRouteId} />
-            )}
-            {activeTab === 'addresses' && <AddressesPage />}
-            {activeTab === 'drivers' && <DriversPage />}
-          </div>
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <Loader2 className="h-7 w-7 animate-spin text-br-green" />
+              </div>
+            }
+          >
+            <div key={route.tab} className="h-full animate-page-enter">
+              {route.tab === 'dashboard' && (
+                <DashboardPage
+                  onNavigate={navigateTo}
+                  onOpenRouteDetail={(id) => openRouteDetail(id, false)}
+                />
+              )}
+              {route.tab === 'planner' && (
+                <PlannerPage onRouteSaved={(id) => openRouteDetail(id, false)} />
+              )}
+              {route.tab === 'routes' && (
+                <RoutesPage
+                  selectedRouteId={route.routeId}
+                  driverMode={route.driverMode}
+                  onSelectRouteId={(id, driverMode = false) =>
+                    navigate({ tab: 'routes', routeId: id, driverMode })
+                  }
+                />
+              )}
+              {route.tab === 'addresses' && <AddressesPage />}
+              {route.tab === 'drivers' && <DriversPage />}
+            </div>
+          </Suspense>
         </main>
       </div>
     </ToastProvider>

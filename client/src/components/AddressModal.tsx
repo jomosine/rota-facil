@@ -51,6 +51,7 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
   const [city, setCity] = useState(address?.city || '');
   const [state, setState] = useState(address?.state || '');
   const [notes, setNotes] = useState(address?.notes || '');
+  const [deliveryWindow, setDeliveryWindow] = useState(address?.delivery_window || '');
   const [isDepot, setIsDepot] = useState(Boolean(address?.is_depot));
   const [lat, setLat] = useState<number | null>(address?.lat ?? null);
   const [lng, setLng] = useState<number | null>(address?.lng ?? null);
@@ -159,6 +160,7 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
         city: city.trim(),
         state: state.trim().toUpperCase().slice(0, 2),
         notes: notes.trim(),
+        delivery_window: deliveryWindow.trim(),
         is_depot: isDepot ? 1 : 0,
         lat: shouldRegeocode ? null : lat,
         lng: shouldRegeocode ? null : lng,
@@ -358,15 +360,32 @@ export function AddressModal({ address, onClose, onSaved }: AddressModalProps) {
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Observações</label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Ex: Entregar na portaria dos fundos, horário até 17h"
-                className="w-full rounded-lg border border-slate-300 dark:border-br-navy-border bg-white dark:bg-br-navy px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-br-green focus:outline-none"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Janela de Horário
+                </label>
+                <input
+                  type="text"
+                  value={deliveryWindow}
+                  onChange={(e) => setDeliveryWindow(e.target.value)}
+                  placeholder="Ex: 08:00 - 12:00"
+                  maxLength={80}
+                  className="w-full rounded-lg border border-slate-300 dark:border-br-navy-border bg-white dark:bg-br-navy px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-br-green focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Observações
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Ex: Entregar na portaria dos fundos, carga frágil"
+                  className="w-full rounded-lg border border-slate-300 dark:border-br-navy-border bg-white dark:bg-br-navy px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-br-green focus:outline-none"
+                />
+              </div>
             </div>
           </section>
 

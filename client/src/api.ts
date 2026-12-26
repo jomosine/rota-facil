@@ -193,6 +193,7 @@ export const api = {
         full_address: string;
         phone: string;
         notes: string;
+        delivery_window?: string;
         lat: number;
         lng: number;
         leg_distance_m: number;
