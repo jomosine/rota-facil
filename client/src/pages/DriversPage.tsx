@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Pencil, Plus, Trash2, Truck, X } from 'lucide-react';
 import { api } from '../api';
+import { Magnet } from '../components/Magnet';
 import { DriversGridSkeleton } from '../components/Skeleton';
 import { useToast } from '../components/Toast';
 import type { Driver } from '../types';
@@ -122,14 +123,16 @@ export function DriversPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openNew}
-          className="inline-flex items-center gap-2 rounded-xl bg-br-green px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark"
-        >
-          <Plus className="h-4 w-4" />
-          Novo Motorista
-        </button>
+        <Magnet padding={50} magnetStrength={4} maxOffset={10} scale={1.02}>
+          <button
+            type="button"
+            onClick={openNew}
+            className="inline-flex items-center gap-2 rounded-xl bg-br-green px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            Novo Motorista
+          </button>
+        </Magnet>
       </div>
 
       {loading ? (
