@@ -1,4 +1,4 @@
-import { formatAddressLine, formatDatePtBr, formatDistance, formatDuration } from './format';
+import { formatAddressLine, formatDatePtBr, formatDistance, formatDuration } from './format.ts';
 
 export interface NavPoint {
   lat: number;
@@ -105,6 +105,7 @@ export function buildWhatsAppRouteText(params: {
     addressLine: string;
     phone?: string;
     notes?: string;
+    deliveryWindow?: string;
     lat: number;
     lng: number;
   }>;
@@ -123,6 +124,7 @@ export function buildWhatsAppRouteText(params: {
   for (const s of params.stops) {
     lines.push(`${s.stopOrder}. *${s.name}*`);
     lines.push(`   ${s.addressLine}`);
+    if (s.deliveryWindow) lines.push(`   Janela: ${s.deliveryWindow}`);
     if (s.phone) lines.push(`   Tel: ${s.phone}`);
     if (s.notes) lines.push(`   Obs: ${s.notes}`);
     lines.push(`   Waze: ${buildWazeUrl(s.lat, s.lng)}`);

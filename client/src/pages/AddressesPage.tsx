@@ -238,6 +238,11 @@ export function AddressesPage() {
                       </td>
                       <td className="px-5 py-3.5 text-slate-600 dark:text-slate-300">
                         <div>{formatAddressLine(addr)}</div>
+                        {addr.delivery_window && (
+                          <div className="text-xs font-semibold text-br-blue dark:text-blue-300 mt-0.5">
+                            Janela: {addr.delivery_window}
+                          </div>
+                        )}
                         {addr.notes && (
                           <div className="text-xs text-amber-700 dark:text-br-yellow mt-0.5">Obs: {addr.notes}</div>
                         )}

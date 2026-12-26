@@ -20,6 +20,7 @@ const SCHEMA_SQL = `
     city TEXT NOT NULL,
     state TEXT NOT NULL,
     notes TEXT DEFAULT '',
+    delivery_window TEXT DEFAULT '',
     lat REAL,
     lng REAL,
     geocode_status TEXT NOT NULL DEFAULT 'pending',
@@ -66,6 +67,7 @@ const SCHEMA_SQL = `
     full_address TEXT NOT NULL,
     phone TEXT DEFAULT '',
     notes TEXT DEFAULT '',
+    delivery_window TEXT DEFAULT '',
     lat REAL NOT NULL,
     lng REAL NOT NULL,
     status TEXT NOT NULL DEFAULT 'pendente',
@@ -277,6 +279,21 @@ function createSqliteAdapter(rawDb, storageMode) {
   return adapter;
 }
 
+async function runSafeMigrations(adapter) {
+  const additions = [
+    { table: 'addresses', column: 'delivery_window', definition: "TEXT DEFAULT ''" },
+    { table: 'route_stops', column: 'delivery_window', definition: "TEXT DEFAULT ''" },
+  ];
+
+  for (const { table, column, definition } of additions) {
+    const cols = await adapter.all(`PRAGMA table_info(${table})`);
+    const exists = cols.some((c) => c.name === column);
+    if (!exists) {
+      await adapter.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+    }
+  }
+}
+
 export async function createDatabase(optionsOrPath = {}) {
   const options =
     typeof optionsOrPath === 'string' ? { dbPath: optionsOrPath } : optionsOrPath || {};
@@ -288,7 +305,9 @@ export async function createDatabase(optionsOrPath = {}) {
     const rawDb = new DatabaseSync(':memory:');
     rawDb.exec('PRAGMA foreign_keys = ON;');
     rawDb.exec(SCHEMA_SQL);
-    return createSqliteAdapter(rawDb, 'memory');
+    const adapter = createSqliteAdapter(rawDb, 'memory');
+    await runSafeMigrations(adapter);
+    return adapter;
   }
 
   const tursoUrl = options.url || process.env.TURSO_DATABASE_URL;
@@ -301,6 +320,7 @@ export async function createDatabase(optionsOrPath = {}) {
     });
     const adapter = createTursoAdapter(client);
     await adapter.exec(SCHEMA_SQL);
+    await runSafeMigrations(adapter);
     return adapter;
   }
 
@@ -334,7 +354,9 @@ export async function createDatabase(optionsOrPath = {}) {
     );
   }
 
-  return createSqliteAdapter(rawDb, storageMode);
+  const adapter = createSqliteAdapter(rawDb, storageMode);
+  await runSafeMigrations(adapter);
+  return adapter;
 }
 
 export function formatFullAddress(addr) {

@@ -151,8 +151,8 @@ export function createRoutesApiRouter(db, options = {}) {
     const insertStopSql = `
       INSERT INTO route_stops (
         route_id, address_id, stop_order, recipient_name, full_address,
-        phone, notes, lat, lng, status, leg_distance_m, leg_duration_s
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?)
+        phone, notes, delivery_window, lat, lng, status, leg_distance_m, leg_duration_s
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendente', ?, ?)
     `;
 
     try {
@@ -190,6 +190,7 @@ export function createRoutesApiRouter(db, options = {}) {
               fullAddr,
               (s.phone ?? addr?.phone ?? '').trim(),
               (s.notes ?? addr?.notes ?? '').trim(),
+              (s.delivery_window ?? addr?.delivery_window ?? '').trim(),
               s.lat,
               s.lng,
               s.leg_distance_m,

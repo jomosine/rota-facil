@@ -3,6 +3,8 @@ import {
   AlertCircle,
   ArrowUpRight,
   CheckCircle2,
+  Database,
+  Loader2,
   MapPin,
   Navigation,
   RefreshCw,
@@ -13,10 +15,11 @@ import {
 import { api } from '../api';
 import { AnimatedNumber } from '../components/AnimatedNumber';
 import { DashboardSkeleton } from '../components/Skeleton';
-import type { DashboardStats } from '../types';
+import { useToast } from '../components/Toast';
+import type { DashboardStats, NavTab } from '../types';
 import { formatDatePtBr, formatDistance, formatDuration, ROUTE_STATUS_INFO } from '../utils/format';
 
-export type NavTab = 'dashboard' | 'planner' | 'routes' | 'addresses' | 'drivers';
+export type { NavTab };
 
 interface DashboardPageProps {
   onNavigate: (tab: NavTab) => void;
@@ -24,8 +27,10 @@ interface DashboardPageProps {
 }
 
 export function DashboardPage({ onNavigate, onOpenRouteDetail }: DashboardPageProps) {
+  const toast = useToast();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [seeding, setSeeding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function loadDashboard() {
@@ -38,6 +43,21 @@ export function DashboardPage({ onNavigate, onOpenRouteDetail }: DashboardPagePr
       setError(err instanceof Error ? err.message : 'Erro ao carregar painel.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleSeedSampleData() {
+    setSeeding(true);
+    try {
+      const res = await api.seedSampleData();
+      toast.success(
+        `Dados carregados: ${res.insertedAddresses} endereço(s) e ${res.insertedDrivers} motorista(s).`
+      );
+      await loadDashboard();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao carregar dados de exemplo.');
+    } finally {
+      setSeeding(false);
     }
   }
 
@@ -116,14 +136,29 @@ export function DashboardPage({ onNavigate, onOpenRouteDetail }: DashboardPagePr
                 CSV/Excel para começar a traçar suas rotas de entrega.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('addresses')}
-              className="inline-flex items-center gap-2 rounded-xl bg-br-green px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark"
-            >
-              <MapPin className="h-4 w-4" />
-              Cadastrar Endereços
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleSeedSampleData()}
+                disabled={seeding}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 dark:border-br-navy-border bg-white dark:bg-br-navy px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 shadow-xs hover:bg-slate-50 dark:hover:bg-white/10 disabled:opacity-60 cursor-pointer transition-colors"
+              >
+                {seeding ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-br-green" />
+                ) : (
+                  <Database className="h-4 w-4 text-br-blue dark:text-br-yellow" />
+                )}
+                {seeding ? 'Carregando...' : 'Carregar Dados de Exemplo'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('addresses')}
+                className="inline-flex items-center gap-2 rounded-xl bg-br-green px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-br-green-dark cursor-pointer transition-colors"
+              >
+                <MapPin className="h-4 w-4" />
+                Cadastrar Endereços
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -212,6 +247,9 @@ export function DashboardPage({ onNavigate, onOpenRouteDetail }: DashboardPagePr
           <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span>
               {stats.routesByStatus.em_rota} em rota • {stats.routesByStatus.planejada} planejadas
+              {stats.routesByStatus.cancelada > 0
+                ? ` • ${stats.routesByStatus.cancelada} cancelada(s)`
+                : ''}
             </span>
             <ArrowUpRight className="h-4 w-4 shrink-0 opacity-0 -translate-x-1 translate-y-1 transition-all duration-300 ease-out group-hover:opacity-100 group-hover:translate-x-0 group-hover:translate-y-0 text-amber-600 dark:text-br-yellow" />
           </div>

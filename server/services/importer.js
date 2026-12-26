@@ -50,6 +50,12 @@ const COLUMN_MAP = {
   obs: 'notes',
   notas: 'notes',
   notes: 'notes',
+  janela: 'delivery_window',
+  janelahorario: 'delivery_window',
+  janeladeentrega: 'delivery_window',
+  horario: 'delivery_window',
+  horarioentrega: 'delivery_window',
+  deliverywindow: 'delivery_window',
   lat: 'lat',
   latitude: 'lat',
   lng: 'lng',
@@ -198,6 +204,7 @@ export async function parseSpreadsheetBuffer(buffer, filename = 'upload.csv') {
       city: '',
       state: '',
       notes: '',
+      delivery_window: '',
       lat: null,
       lng: null,
       is_depot: 0,
@@ -252,10 +259,11 @@ export async function parseSpreadsheetBuffer(buffer, filename = 'upload.csv') {
 }
 
 export function getCsvTemplate() {
-  const header = 'nome;telefone;cep;rua;numero;complemento;bairro;cidade;uf;observacoes;deposito';
+  const header =
+    'nome;telefone;cep;rua;numero;complemento;bairro;cidade;uf;observacoes;janela;deposito';
   const row1 =
-    'Padaria Central;(11) 99999-1111;01310-100;Avenida Paulista;1000;Loja 2;Bela Vista;São Paulo;SP;Entregar na recepção;nao';
+    'Padaria Central;(11) 99999-1111;01310-100;Avenida Paulista;1000;Loja 2;Bela Vista;São Paulo;SP;Entregar na recepção;08:00 - 12:00;nao';
   const row2 =
-    'Mercado Bom Preço;(11) 98888-2222;04547-005;Rua Funchal;418;;Vila Olímpia;São Paulo;SP;Portão lateral;nao';
+    'Mercado Bom Preço;(11) 98888-2222;04547-005;Rua Funchal;418;;Vila Olímpia;São Paulo;SP;Portão lateral;13:00 - 17:00;nao';
   return `\uFEFF${header}\n${row1}\n${row2}\n`;
 }

@@ -44,6 +44,7 @@ const SEED_ADDRESSES = [
     city: 'São Paulo',
     state: 'SP',
     notes: 'Horário comercial até 18h',
+    delivery_window: '09:00 - 18:00',
     lat: -23.56668,
     lng: -46.68894,
     geocode_status: 'ok',
@@ -119,6 +120,7 @@ const SEED_ADDRESSES = [
     city: 'São Paulo',
     state: 'SP',
     notes: 'Recebimento até 17h',
+    delivery_window: '08:00 - 17:00',
     lat: -23.52184,
     lng: -46.70428,
     geocode_status: 'ok',
@@ -277,8 +279,8 @@ export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
     const insertAddrSql = `
       INSERT INTO addresses (
         name, phone, cep, street, number, neighborhood, city, state, notes,
-        lat, lng, geocode_status, is_depot
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        delivery_window, lat, lng, geocode_status, is_depot
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     const insertDriverSql = `
@@ -306,6 +308,7 @@ export function createUtilsRouter(db, geoQueue = new NominatimQueue(db)) {
               a.city,
               a.state,
               a.notes,
+              a.delivery_window || '',
               a.lat,
               a.lng,
               a.geocode_status,
