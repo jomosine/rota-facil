@@ -6,7 +6,7 @@ const CONTACT_PHONE_HREF = 'tel:+5585985221780';
 const CONTACT_EMAIL = 'jomosine@hotmail.com';
 
 /**
- * Botão flutuante permanente no canto inferior esquerdo que revela
+ * Botão flutuante permanente no canto inferior direito que revela
  * telefone e e-mail ao passar o cursor (ou ao focar/tocar).
  */
 export function ContactFloatingButton() {
@@ -43,13 +43,13 @@ export function ContactFloatingButton() {
   return (
     <div
       ref={containerRef}
-      className="fixed bottom-4 left-4 z-40"
+      className="fixed bottom-4 right-4 z-40"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
       {/* Card de contato revelado no hover / foco / clique */}
       <div
-        className={`absolute bottom-full left-0 pb-3 transition-all duration-200 origin-bottom-left ${
+        className={`absolute bottom-full right-0 pb-3 transition-all duration-200 origin-bottom-right ${
           isOpen
             ? 'pointer-events-auto translate-y-0 scale-100 opacity-100'
             : 'pointer-events-none translate-y-1.5 scale-95 opacity-0'
@@ -99,11 +99,11 @@ export function ContactFloatingButton() {
         aria-label="Contato: telefone e e-mail"
         aria-expanded={isOpen}
         title="Contato"
-        className="group relative flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-transform duration-200 hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-br-yellow cursor-pointer"
+        className="group relative flex h-24 w-24 items-center justify-center rounded-full shadow-lg transition-transform duration-200 hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-br-yellow cursor-pointer"
       >
         <svg
           viewBox="0 0 64 64"
-          className="h-12 w-12 drop-shadow-sm"
+          className="h-24 w-24 drop-shadow-sm"
           aria-hidden="true"
         >
           <defs>
