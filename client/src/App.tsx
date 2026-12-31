@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, UNAUTHORIZED_EVENT } from './api';
 import { AuthScreen } from './components/AuthScreen';
+import { ContactFloatingButton } from './components/ContactFloatingButton';
 import { Magnet } from './components/Magnet';
 import { ToastProvider } from './components/Toast';
 import type { AuthSessionResponse, AuthUser, NavTab } from './types';
@@ -139,12 +140,15 @@ export default function App() {
 
   if (!authState?.authenticated) {
     return (
-      <AuthScreen
-        setupRequired={Boolean(authState?.setupRequired)}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onAuthenticated={handleAuthenticated}
-      />
+      <>
+        <AuthScreen
+          setupRequired={Boolean(authState?.setupRequired)}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onAuthenticated={handleAuthenticated}
+        />
+        <ContactFloatingButton />
+      </>
     );
   }
 
@@ -311,6 +315,7 @@ export default function App() {
             </div>
           </Suspense>
         </main>
+        <ContactFloatingButton />
       </div>
     </ToastProvider>
   );
